@@ -1,0 +1,201 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ae="using:AvaloniaEdit"
+             x:Class="Hba.Workbench.App">
+
+  <Application.Styles>
+    <FluentTheme />
+
+    <!-- AvaloniaEdit's control theme - without this the JSON TextEditor has no template
+         and renders blank. -->
+    <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
+
+    <!-- Actionable controls get the hand cursor -->
+    <Style Selector="Button">
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="MenuItem">
+      <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <!-- Destructive menu items (Delete) read red as a warning -->
+    <Style Selector="MenuItem.danger">
+      <Setter Property="Foreground" Value="#F14C4C" />
+    </Style>
+    <Style Selector="MenuItem.danger /template/ ContentPresenter">
+      <Setter Property="TextElement.Foreground" Value="#F14C4C" />
+    </Style>
+    <Style Selector="MenuItem.danger:pointerover /template/ ContentPresenter">
+      <Setter Property="TextElement.Foreground" Value="#FF6B6B" />
+    </Style>
+
+    <!-- Title-bar menu: flat top-level item that blends into the header -->
+    <Style Selector="Menu > MenuItem">
+      <Setter Property="Padding" Value="9,0" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{DynamicResource HbaTextBrush}" />
+      <Setter Property="VerticalAlignment" Value="Stretch" />
+    </Style>
+
+    <!-- Dialog button: centered text, faint outline, hover highlight -->
+    <Style Selector="Button.dialog">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="BorderBrush" Value="{DynamicResource HbaBorderBrush}" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="14,6" />
+      <Setter Property="Foreground" Value="{DynamicResource HbaTextBrush}" />
+      <Setter Property="FontSize" Value="12.5" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.dialog:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HbaHoverBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource HbaAccentBrush}" />
+    </Style>
+    <Style Selector="Button.dialog:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HbaActiveBrush}" />
+    </Style>
+
+    <!-- Flat toolbar button (VSCode-style: transparent, subtle hover, square) -->
+    <Style Selector="Button.flat">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="3" />
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="Foreground" Value="{DynamicResource HbaTextBrush}" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <Style Selector="Button.flat:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HbaHoverBrush}" />
+      <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector="Button.flat:pressed /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="{DynamicResource HbaActiveBrush}" />
+    </Style>
+
+    <!-- Window caption buttons (minimize / maximize / close) -->
+    <Style Selector="Button.caption">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Width" Value="46" />
+      <Setter Property="Height" Value="34" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.caption:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#22FFFFFF" />
+    </Style>
+    <Style Selector="Button.close:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#E81123" />
+    </Style>
+
+    <!-- Activity bar icon button -->
+    <Style Selector="Button.activity">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="2,0,0,0" />
+      <Setter Property="BorderBrush" Value="Transparent" />
+      <Setter Property="CornerRadius" Value="0" />
+      <Setter Property="Width" Value="48" />
+      <Setter Property="Height" Value="46" />
+      <Setter Property="Padding" Value="0" />
+      <Setter Property="HorizontalContentAlignment" Value="Center" />
+      <Setter Property="VerticalContentAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Button.activity.active">
+      <Setter Property="BorderBrush" Value="{DynamicResource HbaAccentBrush}" />
+    </Style>
+
+    <!-- Thin, hover-highlight splitter -->
+    <Style Selector="GridSplitter">
+      <Setter Property="Background" Value="Transparent" />
+    </Style>
+    <Style Selector="GridSplitter:pointerover">
+      <Setter Property="Background" Value="{DynamicResource HbaAccentBrush}" />
+    </Style>
+
+    <!-- Explorer rows: compact, soft hover + selection with an accent edge -->
+    <Style Selector="TreeViewItem">
+      <Setter Property="MinHeight" Value="22" />
+      <Setter Property="Padding" Value="4,1" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Foreground" Value="{DynamicResource HbaTextBrush}" />
+      <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+    </Style>
+    <!-- Hover keys off the header border's own pointerover, so hovering a child row does
+         NOT also highlight its ancestor folders (the item's :pointerover spans children). -->
+    <Style Selector="TreeViewItem /template/ Border#PART_LayoutRoot:pointerover">
+      <Setter Property="Background" Value="{DynamicResource HbaHoverBrush}" />
+    </Style>
+    <Style Selector="TreeViewItem:selected /template/ Border#PART_LayoutRoot">
+      <Setter Property="Background" Value="{DynamicResource HbaSelectionBrush}" />
+      <Setter Property="BorderBrush" Value="{DynamicResource HbaAccentBrush}" />
+      <Setter Property="BorderThickness" Value="2,0,0,0" />
+    </Style>
+
+    <!-- Text-editor scrollbars: always shown at full width (not thin auto-hide) so they are
+         easy to grab and drag like a real scrollbar. -->
+    <Style Selector="ae|TextEditor /template/ ScrollViewer">
+      <Setter Property="ScrollViewer.AllowAutoHide" Value="False" />
+    </Style>
+    <Style Selector="ae|TextEditor ScrollBar">
+      <Setter Property="AllowAutoHide" Value="False" />
+    </Style>
+    <Style Selector="ae|TextEditor ScrollBar:vertical">
+      <Setter Property="MinWidth" Value="14" />
+    </Style>
+    <Style Selector="ae|TextEditor ScrollBar:horizontal">
+      <Setter Property="MinHeight" Value="14" />
+    </Style>
+  </Application.Styles>
+
+  <Application.Resources>
+    <ResourceDictionary>
+      <!-- Charcoal + brushed-metal, with a matching light variant. DynamicResource lookups
+           resolve to the active theme, so switching System/Light/Dark restyles everything. -->
+      <ResourceDictionary.ThemeDictionaries>
+
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="HbaTitleBarBrush" Color="#202022" />
+          <SolidColorBrush x:Key="HbaActivityBrush" Color="#2A2A2D" />
+          <SolidColorBrush x:Key="HbaSideBarBrush" Color="#1F1F21" />
+          <SolidColorBrush x:Key="HbaEditorBrush" Color="#1B1B1D" />
+          <SolidColorBrush x:Key="HbaChromeBrush" Color="#232326" />
+          <SolidColorBrush x:Key="HbaBorderBrush" Color="#323236" />
+          <SolidColorBrush x:Key="HbaTextBrush" Color="#D4D1C9" />
+          <SolidColorBrush x:Key="HbaMutedBrush" Color="#8C8C92" />
+          <SolidColorBrush x:Key="HbaMetalBrush" Color="#C9C6BE" />
+          <SolidColorBrush x:Key="HbaAccentBrush" Color="#B8A46A" />
+          <SolidColorBrush x:Key="HbaHoverBrush" Color="#2E2E33" />
+          <SolidColorBrush x:Key="HbaActiveBrush" Color="#3A3A40" />
+          <SolidColorBrush x:Key="HbaSelectionBrush" Color="#33302A" />
+          <Color x:Key="SystemAccentColor">#B8A46A</Color>
+          <Color x:Key="SystemAccentColorDark1">#A8945C</Color>
+          <Color x:Key="SystemAccentColorLight1">#C7B47E</Color>
+        </ResourceDictionary>
+
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="HbaTitleBarBrush" Color="#E6E6E8" />
+          <SolidColorBrush x:Key="HbaActivityBrush" Color="#DEDEE0" />
+          <SolidColorBrush x:Key="HbaSideBarBrush" Color="#F2F2F3" />
+          <SolidColorBrush x:Key="HbaEditorBrush" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="HbaChromeBrush" Color="#EAEAEC" />
+          <SolidColorBrush x:Key="HbaBorderBrush" Color="#D2D2D5" />
+          <SolidColorBrush x:Key="HbaTextBrush" Color="#20201E" />
+          <SolidColorBrush x:Key="HbaMutedBrush" Color="#6A6A70" />
+          <SolidColorBrush x:Key="HbaMetalBrush" Color="#54524D" />
+          <SolidColorBrush x:Key="HbaAccentBrush" Color="#9A7B2E" />
+          <SolidColorBrush x:Key="HbaHoverBrush" Color="#E4E4E6" />
+          <SolidColorBrush x:Key="HbaActiveBrush" Color="#D6D6D9" />
+          <SolidColorBrush x:Key="HbaSelectionBrush" Color="#EFE7CE" />
+          <Color x:Key="SystemAccentColor">#9A7B2E</Color>
+          <Color x:Key="SystemAccentColorDark1">#856A28</Color>
+          <Color x:Key="SystemAccentColorLight1">#B7963E</Color>
+        </ResourceDictionary>
+
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>

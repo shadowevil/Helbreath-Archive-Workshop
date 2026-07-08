@@ -1,0 +1,7 @@
+# .NET / C# build output (fully regenerable, never committed)
+bin/
+obj/
+
+# Visual Studio
+.vs/
+*.user

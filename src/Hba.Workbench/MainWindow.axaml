@@ -1,0 +1,156 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Hba.Workbench.MainWindow"
+        Width="1200" Height="760"
+        MinWidth="820" MinHeight="520"
+        Title="Helbreath Archive Workbench"
+        Background="{DynamicResource HbaEditorBrush}"
+        TransparencyLevelHint="None"
+        ExtendClientAreaToDecorationsHint="True"
+        ExtendClientAreaChromeHints="NoChrome"
+        ExtendClientAreaTitleBarHeightHint="-1">
+
+  <Grid RowDefinitions="34,*,24">
+
+    <!-- Custom title bar: app mark, toolbar actions, centered archive name, window controls. -->
+    <Grid Grid.Row="0" Background="{DynamicResource HbaActivityBrush}" ColumnDefinitions="48,Auto,*,Auto">
+      <Image Grid.Column="0" Name="AppIcon" Width="17" Height="17" />
+      <Menu Grid.Column="1" VerticalAlignment="Stretch" Background="Transparent">
+        <MenuItem Header="File">
+          <MenuItem Header="New .hba..." Click="OnNew" />
+          <MenuItem Header="Open .hba..." Click="OnOpenClick" />
+          <MenuItem Header="Load Key..." Click="OnKeyClick" />
+          <Separator />
+          <MenuItem Header="Save" Click="OnSave" InputGesture="Ctrl+S" />
+          <Separator />
+          <MenuItem Header="Close All" Click="OnCloseAll" />
+          <Separator />
+          <MenuItem Header="Exit" Click="OnClose" />
+        </MenuItem>
+        <MenuItem Header="View">
+          <MenuItem Header="Theme">
+            <MenuItem Header="System" Click="OnThemeSystem" />
+            <MenuItem Header="Light" Click="OnThemeLight" />
+            <MenuItem Header="Dark" Click="OnThemeDark" />
+          </MenuItem>
+        </MenuItem>
+        <MenuItem Header="Tools">
+          <MenuItem Name="AutoSaveItem" Header="Auto-save: Off" Click="OnToggleAutoSave" />
+          <MenuItem Name="CompressionItem" Header="Compression: 9" SubmenuOpened="OnCompressionOpened">
+            <MenuItem Header="Fastest (1)" Tag="1" Click="OnCompLevel" />
+            <MenuItem Header="Fast (3)" Tag="3" Click="OnCompLevel" />
+            <MenuItem Header="Balanced (6)" Tag="6" Click="OnCompLevel" />
+            <MenuItem Header="High (9)" Tag="9" Click="OnCompLevel" />
+            <MenuItem Header="Maximum (19)" Tag="19" Click="OnCompLevel" />
+          </MenuItem>
+          <MenuItem Name="ExtractFormatItem" Header="Extract images as: PNG">
+            <MenuItem Header="PNG (lossless)" Tag="png" Click="OnExtractFormat" />
+            <MenuItem Header="WebP (smaller)" Tag="webp" Click="OnExtractFormat" />
+          </MenuItem>
+          <MenuItem Name="SplitItem" Header="Archive splitting..." Click="OnSplitSettings" />
+        </MenuItem>
+      </Menu>
+      <Border Grid.Column="2" Name="DragArea" Background="Transparent"
+              PointerPressed="OnTitleBarPressed" DoubleTapped="OnTitleBarDoubleTapped">
+        <TextBlock Name="TitleArchive" HorizontalAlignment="Center" VerticalAlignment="Center"
+                   FontSize="12" Foreground="{DynamicResource HbaMutedBrush}" />
+      </Border>
+      <StackPanel Grid.Column="3" Orientation="Horizontal">
+        <Button Classes="caption" Click="OnMinimize">
+          <Path Stroke="{DynamicResource HbaMetalBrush}" StrokeThickness="1" Data="M0,5 H10" />
+        </Button>
+        <Button Classes="caption" Name="MaxButton" Click="OnMaximizeRestore">
+          <Path Stroke="{DynamicResource HbaMetalBrush}" StrokeThickness="1" Data="M0,0 H10 V10 H0 Z" />
+        </Button>
+        <Button Classes="caption close" Click="OnClose">
+          <Path Stroke="{DynamicResource HbaMetalBrush}" StrokeThickness="1" Data="M0,0 L10,10 M0,10 L10,0" />
+        </Button>
+      </StackPanel>
+    </Grid>
+
+    <!-- Body: activity bar | side bar | splitter | editor -->
+    <Grid Grid.Row="1" ColumnDefinitions="48,258,4,*">
+
+      <!-- Activity bar -->
+      <Grid Grid.Column="0" Background="{DynamicResource HbaActivityBrush}" RowDefinitions="*,Auto">
+        <StackPanel Grid.Row="0">
+          <Button Classes="activity active" ToolTip.Tip="Explorer">
+            <Path Stroke="{DynamicResource HbaMetalBrush}" StrokeThickness="1.4"
+                  Data="M2,3 H14 M2,7 H14 M2,11 H10" />
+          </Button>
+        </StackPanel>
+        <StackPanel Grid.Row="1">
+          <Button Classes="activity" Name="ThemeButton" Click="OnThemeToggle" ToolTip.Tip="Toggle light / dark">
+            <Path Fill="{DynamicResource HbaMetalBrush}" Data="M9,2 A6,6 0 1 0 9,14 A4.5,4.5 0 1 1 9,2 Z" />
+          </Button>
+        </StackPanel>
+      </Grid>
+
+      <!-- Side bar (explorer) -->
+      <Border Grid.Column="1" Background="{DynamicResource HbaSideBarBrush}"
+              BorderBrush="{DynamicResource HbaBorderBrush}" BorderThickness="0,0,1,0">
+        <Grid RowDefinitions="34,*">
+          <TextBlock Grid.Row="0" Text="EXPLORER" FontSize="11" FontWeight="SemiBold"
+                     Foreground="{DynamicResource HbaMutedBrush}" VerticalAlignment="Center" Margin="12,0,0,0" />
+          <TreeView Grid.Row="1" Name="Explorer" Background="Transparent" Padding="2,2"
+                    SelectionChanged="OnEntrySelected">
+            <TreeView.ItemTemplate>
+              <TreeDataTemplate ItemsSource="{Binding Children}">
+                <StackPanel Orientation="Horizontal" Spacing="6">
+                  <Image Source="{Binding Icon}" Width="15" Height="15" />
+                  <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center" />
+                </StackPanel>
+              </TreeDataTemplate>
+            </TreeView.ItemTemplate>
+          </TreeView>
+        </Grid>
+      </Border>
+
+      <GridSplitter Grid.Column="2" />
+
+      <!-- Editor -->
+      <Grid Grid.Column="3" Background="{DynamicResource HbaEditorBrush}" RowDefinitions="Auto,Auto,*">
+        <Border Grid.Row="0" Name="TabStrip" Background="{DynamicResource HbaTitleBarBrush}"
+                BorderBrush="{DynamicResource HbaBorderBrush}" BorderThickness="0,0,0,1"
+                Height="35" IsVisible="False">
+          <Border HorizontalAlignment="Left" Background="{DynamicResource HbaEditorBrush}"
+                  BorderBrush="{DynamicResource HbaAccentBrush}" BorderThickness="0,0,0,2" Padding="12,0">
+            <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center">
+              <Image Name="TabIcon" Width="14" Height="14" />
+              <TextBlock Name="TabLabel" VerticalAlignment="Center" FontSize="12"
+                         Foreground="{DynamicResource HbaTextBrush}" />
+              <Button Classes="flat" Click="OnCloseTab" Padding="4,3" Margin="4,0,0,0" ToolTip.Tip="Close">
+                <Path Stroke="{DynamicResource HbaMutedBrush}" StrokeThickness="1" Data="M0,0 L8,8 M0,8 L8,0" />
+              </Button>
+            </StackPanel>
+          </Border>
+        </Border>
+
+        <Border Grid.Row="1" Name="Breadcrumb" Background="{DynamicResource HbaEditorBrush}"
+                BorderBrush="{DynamicResource HbaBorderBrush}" BorderThickness="0,0,0,1"
+                Padding="14,5" IsVisible="False">
+          <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Name="BreadcrumbText" FontSize="11.5" VerticalAlignment="Center"
+                       Foreground="{DynamicResource HbaMutedBrush}" />
+            <ContentControl Name="BreadcrumbActions" Grid.Column="1" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+
+        <ContentControl Grid.Row="2" Name="ViewerHost" />
+      </Grid>
+    </Grid>
+
+    <!-- Status bar -->
+    <Border Grid.Row="2" Background="{DynamicResource HbaTitleBarBrush}"
+            BorderBrush="{DynamicResource HbaBorderBrush}" BorderThickness="0,1,0,0">
+      <Grid ColumnDefinitions="*,Auto,Auto" Margin="12,0">
+        <TextBlock Grid.Column="0" Name="StatusText" FontSize="11.5" VerticalAlignment="Center"
+                   Foreground="{DynamicResource HbaMutedBrush}" Text="Open a .hba archive to begin." />
+        <ProgressBar Grid.Column="1" Name="SaveProgress" Width="150" Height="6" Minimum="0" Maximum="100"
+                     IsVisible="False" VerticalAlignment="Center" Margin="0,0,14,0" />
+        <TextBlock Grid.Column="2" Name="StatusRight" FontSize="11.5" VerticalAlignment="Center"
+                   Foreground="{DynamicResource HbaMutedBrush}" />
+      </Grid>
+    </Border>
+  </Grid>
+</Window>
