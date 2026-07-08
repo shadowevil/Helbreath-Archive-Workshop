@@ -1,8 +1,0 @@
-<Solution>
-  <Configurations>
-    <Platform Name="x64" />
-  </Configurations>
-  <Project Path="external/zstd/zstd.vcxproj" Id="a1b2c3d4-0002-4a5b-8c7d-200000000003" />
-  <Project Path="projects/hba/hba.vcxproj" Id="a1b2c3d4-0002-4a5b-8c7d-200000000001" />
-  <Project Path="projects/hba/cli/hbacli.vcxproj" Id="a1b2c3d4-0002-4a5b-8c7d-200000000002" />
-</Solution>
