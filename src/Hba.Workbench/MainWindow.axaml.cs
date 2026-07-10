@@ -34,10 +34,12 @@ public partial class MainWindow : Window
 
     private SpriteCanvas? _currentCanvas;
     private FrameEditorView? _currentFrameEditor;
+    private AnimationWindow? _animationWindow;
     private Entry? _currentEntry;
     private bool _forceClose;
     private bool _activateOnOpen;
     private OpenArchive? _activeOwner;
+    private IntegrationController? _integration;
 
     public MainWindow()
     {
@@ -72,6 +74,210 @@ public partial class MainWindow : Window
                 e.Handled = true;
             }
         };
+
+        InitIntegration();
+        Closed += (_, _) => _integration?.Dispose();
+
+        // Only the primary instance reaches here (secondaries forward + exit in Program.Main), so it
+        // hosts the pipe server that later launches forward files to.
+        SingleInstance.StartServer(HandleForward);
+    }
+
+    // --- Claude Code integration -----------------------------------------------------
+
+    // Builds the integration controller (minting a token on first use) and restores the persisted
+    // mode, so leaving it on "Observe" brings the local MCP server back up on the next launch.
+    private void InitIntegration()
+    {
+        if (string.IsNullOrEmpty(_settings.IntegrationToken))
+        {
+            _settings.IntegrationToken = System.Convert
+                .ToBase64String(System.Security.Cryptography.RandomNumberGenerator.GetBytes(24))
+                .Replace('+', '-').Replace('/', '_').TrimEnd('=');
+            _settings.Save();
+        }
+
+        _integration = new IntegrationController(this, _settings.IntegrationPort, _settings.IntegrationToken);
+        _integration.Changed += () => Avalonia.Threading.Dispatcher.UIThread.Post(UpdateIntegrationUi);
+        _integration.Log += line =>
+            Avalonia.Threading.Dispatcher.UIThread.Post(() => StatusText.Text = $"Claude: {line}");
+
+        // Restore the persisted mode so leaving integration on (Observe or Full) brings the server
+        // back up on the next launch.
+        IntegrationMode restore = ParseMode(_settings.IntegrationMode);
+        if (restore != IntegrationMode.Off)
+        {
+            string? err = _integration.SetMode(restore);
+            if (err is not null)
+            {
+                StatusText.Text = $"Claude integration failed to start: {err}";
+            }
+        }
+        UpdateIntegrationUi();
+    }
+
+    private static IntegrationMode ParseMode(string? s) =>
+        string.Equals(s, "Observe", System.StringComparison.OrdinalIgnoreCase) ? IntegrationMode.Observe
+        : string.Equals(s, "Full", System.StringComparison.OrdinalIgnoreCase) ? IntegrationMode.Full
+        : IntegrationMode.Off;
+
+    private void OnIntegrationOff(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        ApplyIntegrationMode(IntegrationMode.Off);
+
+    private void OnIntegrationObserve(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        ApplyIntegrationMode(IntegrationMode.Observe);
+
+    private void OnIntegrationFull(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        ApplyIntegrationMode(IntegrationMode.Full);
+
+    private void ApplyIntegrationMode(IntegrationMode mode)
+    {
+        if (_integration is null)
+        {
+            return;
+        }
+        string? err = _integration.SetMode(mode);
+        _settings.IntegrationMode = mode.ToString();
+        _settings.Save();
+        if (err is not null)
+        {
+            StatusText.Text = $"Claude integration failed: {err}";
+        }
+        else if (mode != IntegrationMode.Off)
+        {
+            StatusText.Text = $"Claude integration on ({mode}). Tools > Copy connect command to hook up Claude Code.";
+        }
+        UpdateIntegrationUi();
+    }
+
+    private async void OnCopyConnectCommand(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_integration is null)
+        {
+            return;
+        }
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is not null)
+        {
+            await clipboard.SetTextAsync(_integration.ConnectCommand);
+        }
+        StatusText.Text = _integration.IsRunning
+            ? "Connect command copied to clipboard."
+            : "Turn on Observe mode first, then copy the connect command.";
+    }
+
+    private void UpdateIntegrationUi()
+    {
+        var mode = _integration is { IsRunning: true } ? _integration.Mode : IntegrationMode.Off;
+        bool on = mode != IntegrationMode.Off;
+        if (IntegrationStatus is not null)
+        {
+            IntegrationStatus.Text = on ? $"● Claude: {mode}  :{_integration!.Port}" : "";
+            IntegrationStatus.IsVisible = on;
+        }
+        MarkModeItem(IntegrationOffItem, "Off", mode == IntegrationMode.Off);
+        MarkModeItem(IntegrationObserveItem, "Observe (read-only)", mode == IntegrationMode.Observe);
+        MarkModeItem(IntegrationFullItem, "Full (read/write)", mode == IntegrationMode.Full);
+    }
+
+    private static void MarkModeItem(MenuItem? item, string label, bool active)
+    {
+        if (item is not null)
+        {
+            item.Header = active ? "✓ " + label : label;
+        }
+    }
+
+    // Called by App when the app is launched with --mcp: turns on Observe for this run without
+    // flipping the persisted toggle (a CLI enable is a one-off, e.g. `exe --mcp foo.hba`).
+    public void EnableIntegrationFromCli()
+    {
+        if (_integration is null)
+        {
+            return;
+        }
+        // If a persisted mode already brought the server up (Observe or Full), leave it - --mcp only
+        // turns integration ON when it is off; it must never downgrade Full to Observe.
+        if (_integration.IsRunning)
+        {
+            UpdateIntegrationUi();
+            return;
+        }
+        string? err = _integration.SetMode(IntegrationMode.Observe);
+        StatusText.Text = err is null
+            ? "Claude integration on (Observe) via --mcp."
+            : $"Claude integration failed to start: {err}";
+        UpdateIntegrationUi();
+    }
+
+    private async void OnCopyServerUrl(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await CopyToClipboard($"http://127.0.0.1:{_integration?.Port ?? _settings.IntegrationPort}/mcp", "Server URL copied.");
+
+    private async void OnCopyToken(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await CopyToClipboard(_integration?.Token ?? _settings.IntegrationToken, "Bearer token copied.");
+
+    private async void OnCopyMcpJson(object? sender, Avalonia.Interactivity.RoutedEventArgs e) =>
+        await CopyToClipboard(_integration?.McpJsonConfig ?? "",
+            "Copied .mcp.json config - paste into your project's .mcp.json for auto-connect.");
+
+    private async System.Threading.Tasks.Task CopyToClipboard(string text, string status)
+    {
+        var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+        if (clipboard is not null)
+        {
+            await clipboard.SetTextAsync(text);
+        }
+        StatusText.Text = status;
+    }
+
+    // Handles a forwarded launch from a secondary instance: opens the files in this window, brings it
+    // to the front, ensures the MCP server is on when --mcp was passed, and returns the live
+    // connection details so the launching agent can attach to THIS instance.
+    private ForwardResponse HandleForward(ForwardRequest req)
+    {
+        return Avalonia.Threading.Dispatcher.UIThread.Invoke(() =>
+        {
+            var opened = new System.Collections.Generic.List<string>();
+            foreach (var f in req.Files)
+            {
+                if (LoadArchive(f))
+                {
+                    opened.Add(f);
+                }
+            }
+            if (opened.Count > 0)
+            {
+                UpdateStatus();
+            }
+            BringToFront();
+            if (req.EnableMcp && _integration is { IsRunning: false })
+            {
+                EnableIntegrationFromCli();
+            }
+            bool on = _integration is { IsRunning: true };
+            return new ForwardResponse(
+                true,
+                opened.ToArray(),
+                on,
+                on ? $"http://127.0.0.1:{_integration!.Port}/mcp" : null,
+                on ? _integration!.Token : null,
+                on ? _integration!.ConnectCommand : null,
+                on ? _integration!.McpJsonConfig : null,
+                on
+                    ? "MCP server is enabled on the existing instance."
+                    : "MCP server is OFF on the existing instance - enable it via Tools > Claude Code Integration, or relaunch with --mcp.");
+        });
+    }
+
+    private void BringToFront()
+    {
+        if (WindowState == WindowState.Minimized)
+        {
+            WindowState = WindowState.Normal;
+        }
+        Activate();
+        Topmost = true;
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => Topmost = false, Avalonia.Threading.DispatcherPriority.Background);
     }
 
     private void OnTreeTapped(object? sender, TappedEventArgs e)
@@ -238,7 +444,8 @@ public partial class MainWindow : Window
     }
 
     // Opens an archive and ADDS it to the tree as a new root (refreshing it if already open).
-    private void LoadArchive(string path)
+    // Returns true on success; on failure the reason is left in StatusText.
+    private bool LoadArchive(string path)
     {
         try
         {
@@ -277,10 +484,12 @@ public partial class MainWindow : Window
                 _roots.Add(root);
             }
             UpdateStatus();
+            return true;
         }
         catch (System.Exception ex)
         {
             StatusText.Text = $"Could not open: {ex.Message}";
+            return false;
         }
     }
 
@@ -641,6 +850,46 @@ public partial class MainWindow : Window
                 mi.Header = $"{spec.Name} ({level}){estimate}{mark}";
             }
         }
+    }
+
+    // Opens a non-blocking playback window for the spritesheet currently on screen, cycling its
+    // frames at a user-set frame duration. Requires a spritesheet with frames and real pixel data.
+    private void OnViewAnimation(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        var (ok, msg) = OpenAnimation(null);
+        if (!ok)
+        {
+            StatusText.Text = msg;
+        }
+    }
+
+    // Opens the non-blocking animation preview for the spritesheet currently on screen. Shared by
+    // the Tools menu and the view_animation automation tool. backdropOverride picks the checker
+    // backdrop (0 Dark / 1 Light / 2 Grey); null uses the saved canvas backdrop.
+    private (bool ok, string msg) OpenAnimation(int? backdropOverride)
+    {
+        if (_currentEntry is not { Type: EntryType.Spritesheet, Sheet: { } sheet } entry || sheet.Frames.Count == 0)
+        {
+            return (false, "Select a spritesheet with frames to view its animation.");
+        }
+        int w = sheet.SheetW, h = sheet.SheetH;
+        if (w <= 0 || h <= 0 || entry.Raw.Length != w * h * 4)
+        {
+            return (false, "This spritesheet has no viewable pixel data.");
+        }
+
+        var backdropNames = new[] { "Dark", "Light", "Grey" };
+        int backdrop = backdropOverride ?? Math.Max(0, System.Array.IndexOf(backdropNames, _settings.CanvasBackdrop));
+        int slash = entry.Path.LastIndexOf('/');
+        string name = slash >= 0 ? entry.Path[(slash + 1)..] : entry.Path;
+
+        // Only one animation window at a time - reopen it for the current entry.
+        _animationWindow?.Close();
+        var window = new AnimationWindow(BitmapUtil.FromRgba(entry.Raw, w, h), sheet.Frames, name, backdrop);
+        _animationWindow = window;
+        window.Closed += (_, _) => { if (ReferenceEquals(_animationWindow, window)) _animationWindow = null; };
+        window.Show(this);
+        return (true, $"Animation open for {name}.");
     }
 
     private void OnSave(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => SaveActive();

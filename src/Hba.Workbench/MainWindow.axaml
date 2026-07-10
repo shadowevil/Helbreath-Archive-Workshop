@@ -35,6 +35,19 @@
           </MenuItem>
         </MenuItem>
         <MenuItem Header="Tools">
+          <MenuItem Header="View Animation..." Click="OnViewAnimation" />
+          <Separator />
+          <MenuItem Header="Claude Code Integration">
+            <MenuItem Name="IntegrationOffItem" Header="Off" Click="OnIntegrationOff" />
+            <MenuItem Name="IntegrationObserveItem" Header="Observe (read-only)" Click="OnIntegrationObserve" />
+            <MenuItem Name="IntegrationFullItem" Header="Full (read/write)" Click="OnIntegrationFull" />
+            <Separator />
+            <MenuItem Header="Copy connect command" Click="OnCopyConnectCommand" />
+            <MenuItem Header="Copy .mcp.json config" Click="OnCopyMcpJson" />
+            <MenuItem Header="Copy server URL" Click="OnCopyServerUrl" />
+            <MenuItem Header="Copy bearer token" Click="OnCopyToken" />
+          </MenuItem>
+          <Separator />
           <MenuItem Name="AutoSaveItem" Header="Auto-save: Off" Click="OnToggleAutoSave" />
           <MenuItem Name="CompressionItem" Header="Compression: 9" SubmenuOpened="OnCompressionOpened">
             <MenuItem Header="Fastest (1)" Tag="1" Click="OnCompLevel" />
@@ -143,12 +156,14 @@
     <!-- Status bar -->
     <Border Grid.Row="2" Background="{DynamicResource HbaTitleBarBrush}"
             BorderBrush="{DynamicResource HbaBorderBrush}" BorderThickness="0,1,0,0">
-      <Grid ColumnDefinitions="*,Auto,Auto" Margin="12,0">
+      <Grid ColumnDefinitions="*,Auto,Auto,Auto" Margin="12,0">
         <TextBlock Grid.Column="0" Name="StatusText" FontSize="11.5" VerticalAlignment="Center"
                    Foreground="{DynamicResource HbaMutedBrush}" Text="Open a .hba archive to begin." />
-        <ProgressBar Grid.Column="1" Name="SaveProgress" Width="150" Height="6" Minimum="0" Maximum="100"
+        <TextBlock Grid.Column="1" Name="IntegrationStatus" FontSize="11.5" VerticalAlignment="Center"
+                   Foreground="{DynamicResource HbaAccentBrush}" Margin="0,0,14,0" IsVisible="False" />
+        <ProgressBar Grid.Column="2" Name="SaveProgress" Width="150" Height="6" Minimum="0" Maximum="100"
                      IsVisible="False" VerticalAlignment="Center" Margin="0,0,14,0" />
-        <TextBlock Grid.Column="2" Name="StatusRight" FontSize="11.5" VerticalAlignment="Center"
+        <TextBlock Grid.Column="3" Name="StatusRight" FontSize="11.5" VerticalAlignment="Center"
                    Foreground="{DynamicResource HbaMutedBrush}" />
       </Grid>
     </Border>

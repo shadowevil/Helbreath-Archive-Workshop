@@ -19,6 +19,13 @@ public sealed class Settings
     public bool SplitByDefault { get; set; } // off by default
     public int PartSizeMB { get; set; } = 99; // per-file cap when splitting is enabled
 
+    // Claude Code integration (togglable local MCP control surface). Mode persists so the toggle
+    // survives a restart; the token is generated once on first enable and kept so the `claude mcp
+    // add` command stays valid across launches (it is a local-loopback secret).
+    public string IntegrationMode { get; set; } = "Off"; // Off | Observe
+    public int IntegrationPort { get; set; } = 8787;
+    public string IntegrationToken { get; set; } = "";
+
     private static string FilePath => Path.Combine(AppContext.BaseDirectory, "settings.json");
 
     public static Settings Load()

@@ -2,7 +2,7 @@
 
 Avalonia desktop GUI (Hba.Workbench, published as `helbreath_archive_workbench`) for
 browsing, editing, and authoring `.hba` archives: a VSCode-style asset workbench with a
-sprite/frame editor, JSON editor, and audio preview.
+sprite/frame editor (with a non-blocking animation preview), JSON editor, and audio preview.
 
 It builds on the `Hba.Core` C# library, which lives in the separate **hba-lib**
 repository and is consumed here as a git submodule.
@@ -46,7 +46,7 @@ Prerequisite: the .NET 8 SDK.
 
     dotnet publish src/Hba.Workbench/Hba.Workbench.csproj /p:PublishProfile=win-x64
 
-Output lands in `src/Hba.Workbench/bin/publish/win-x64/` - one small exe plus a few native
+Output lands in `src/Hba.Workbench/bin/publish/` - one small exe plus a few native
 sidecar DLLs (Skia / HarfBuzz / ANGLE), fully self-contained to its own folder.
 
 ## Layout

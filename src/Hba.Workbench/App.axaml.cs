@@ -1,3 +1,5 @@
+using System;
+using System.Linq;
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
@@ -14,9 +16,18 @@ public partial class App : Application
         {
             var window = new MainWindow();
             desktop.MainWindow = window;
-            if (desktop.Args is { Length: > 0 })
+
+            var args = desktop.Args ?? Array.Empty<string>();
+            if (args.Length > 0)
             {
-                window.OpenFromArgs(desktop.Args);
+                // OpenFromArgs ignores non-file args (like --mcp), opening only real .hba paths.
+                window.OpenFromArgs(args);
+            }
+            // `--mcp` launches with the Claude Code MCP server on (Observe), so a one-shot
+            // `exe --mcp foo.hba` opens the file and serves it without hand-enabling the toggle.
+            if (args.Any(a => string.Equals(a, "--mcp", StringComparison.OrdinalIgnoreCase)))
+            {
+                window.EnableIntegrationFromCli();
             }
         }
         base.OnFrameworkInitializationCompleted();

@@ -1,0 +1,43 @@
+using System.Collections.Generic;
+using System.Threading.Tasks;
+
+namespace Hba.Workbench;
+
+// The semantic automation surface the Claude Code integration drives. Implemented by MainWindow
+// (see MainWindow.Automation.cs); every method marshals onto the Avalonia UI thread. Observe-level:
+// read state + navigate the UI (open/select/theme/animation) + screenshots. No archive-content
+// mutation, no save-to-disk (that is a later "Full" mode).
+public interface IAutomationHost
+{
+    // Observe
+    Task<AppState> GetStateAsync();
+    Task<ScreenshotResult> ScreenshotAsync(string? target);
+    Task<IReadOnlyList<EntryInfo>> ListEntriesAsync(string? archivePath);
+    Task<EntryDetail?> GetEntryAsync(string path, bool includeText);
+    Task<IReadOnlyList<FrameInfo>?> GetFramesAsync(string? path);
+
+    // Navigate (changes view state, not archive content)
+    Task<ActionResult> OpenArchiveAsync(string path, string? keyPath);
+    Task<ActionResult> CloseArchiveAsync(string path);
+    Task<ActionResult> SelectEntryAsync(string path);
+    Task<ActionResult> SelectFrameAsync(int index);
+    Task<ActionResult> SetThemeAsync(string mode);
+    Task<ActionResult> SetBackdropAsync(string mode);
+    Task<ActionResult> ViewAnimationAsync(string? backdrop, int? speedMs, bool? play, bool? guides);
+    Task<ActionResult> AnimationControlAsync(string action, int? speedMs, int? frame);
+
+    // Full mode: mutate archive content in memory (marks the archive dirty) or save it to disk.
+    Task<ActionResult> AddFrameAsync(int x, int y, int w, int h, int? pivotX, int? pivotY);
+    Task<ActionResult> UpdateFrameAsync(int index, int? x, int? y, int? w, int? h, int? pivotX, int? pivotY);
+    Task<ActionResult> RemoveFrameAsync(int index);
+    Task<ActionResult> CenterPivotAsync(int? index);
+    Task<ActionResult> SetEntryTextAsync(string path, string text);
+    Task<ActionResult> AddFileAsync(string entryPath, string sourceFilePath, string? archivePath);
+    Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath);
+    Task<ActionResult> RenameEntryAsync(string oldPath, string newPath);
+    Task<ActionResult> DeleteEntryAsync(string path);
+    Task<ActionResult> SaveAsync(string? archivePath);
+    Task<ActionResult> ExtractEntryAsync(string path, string destFile, string? format);
+    Task<ActionResult> ExtractAllAsync(string? archivePath, string destDir);
+    Task<ActionResult> SetSettingAsync(string key, string value);
+}

@@ -28,6 +28,7 @@ public sealed class FrameEditorView : Border
     private readonly IntStepper _px = new(-32768, 32767);
     private readonly IntStepper _py = new(-32768, 32767);
     private readonly Button _remove;
+    private readonly Button _center;
     private int _selected = -1;
 
     public FrameEditorView(SpriteCanvas canvas, Entry entry, Action onSave, Action onDirty)
@@ -50,10 +51,12 @@ public sealed class FrameEditorView : Border
 
         var add = Flat("Add", AddFrame);
         _remove = Flat("Remove", RemoveFrame);
+        _center = Flat("Center Pivot", CenterPivot);
         var save = Flat("Save", () => _onSave());
         var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0), [Grid.ColumnProperty] = 1 };
         actions.Children.Add(add);
         actions.Children.Add(_remove);
+        actions.Children.Add(_center);
         actions.Children.Add(save);
 
         var header = new Grid { Height = 30, ColumnDefinitions = new ColumnDefinitions("*,Auto") };
@@ -96,6 +99,81 @@ public sealed class FrameEditorView : Border
         _canvas.SelectedIndex = index;
     }
 
+    // --- automation surface (Full mode) ----------------------------------------------
+    // Explicit-index mutations for the Claude Code integration. They mirror the interactive edits
+    // but take values directly, keeping the canvas overlay and the stepper panel in sync, and mark
+    // the archive dirty (the slow save stays explicit).
+
+    public int FrameCount => _frames.Count;
+
+    public int AddFrameAt(int x, int y, int w, int h, int px, int py)
+    {
+        _frames.Add(new Frame { X = Clamp16(x), Y = Clamp16(y), W = Clamp16(w), H = Clamp16(h), PivotX = ClampS16(px), PivotY = ClampS16(py) });
+        _canvas.UpdateFrames(_frames);
+        SelectFrame(_frames.Count - 1);
+        _onDirty();
+        return _frames.Count - 1;
+    }
+
+    public bool UpdateFrameAt(int index, int? x, int? y, int? w, int? h, int? px, int? py)
+    {
+        if (index < 0 || index >= _frames.Count)
+        {
+            return false;
+        }
+        var f = _frames[index];
+        if (x is int xv) f.X = Clamp16(xv);
+        if (y is int yv) f.Y = Clamp16(yv);
+        if (w is int wv) f.W = Clamp16(wv);
+        if (h is int hv) f.H = Clamp16(hv);
+        if (px is int pxv) f.PivotX = ClampS16(pxv);
+        if (py is int pyv) f.PivotY = ClampS16(pyv);
+        _frames[index] = f;
+        _canvas.UpdateFrames(_frames);
+        if (index == _selected)
+        {
+            SelectFrame(index); // refresh the stepper panel to the new values
+        }
+        _onDirty();
+        return true;
+    }
+
+    public bool RemoveFrameAt(int index)
+    {
+        if (index < 0 || index >= _frames.Count)
+        {
+            return false;
+        }
+        _frames.RemoveAt(index);
+        _canvas.SelectedIndex = -1;
+        _canvas.UpdateFrames(_frames);
+        SelectFrame(_frames.Count == 0 ? -1 : Math.Min(index, _frames.Count - 1));
+        _onDirty();
+        return true;
+    }
+
+    public bool CenterPivotAt(int index)
+    {
+        if (index < 0 || index >= _frames.Count)
+        {
+            return false;
+        }
+        var f = _frames[index];
+        f.PivotX = (short)-(int)Math.Round(f.W / 2.0);
+        f.PivotY = (short)-(int)Math.Round(f.H / 2.0);
+        _frames[index] = f;
+        _canvas.UpdateFrames(_frames);
+        if (index == _selected)
+        {
+            SelectFrame(index);
+        }
+        _onDirty();
+        return true;
+    }
+
+    private static ushort Clamp16(int v) => (ushort)Math.Clamp(v, 0, 65535);
+    private static short ClampS16(int v) => (short)Math.Clamp(v, -32768, 32767);
+
     private void OnEditorChanged()
     {
         if (_selected < 0 || _selected >= _frames.Count)
@@ -136,10 +214,26 @@ public sealed class FrameEditorView : Border
         _onDirty();
     }
 
+    // Snaps the selected frame's pivot (point of origin) to the centre of the frame. Mirrors the
+    // canvas' middle-click convention, where the pivot at image point p gives PivotX = X - p.X, so
+    // a pivot at the frame centre (X + W/2, Y + H/2) is (-W/2, -H/2).
+    private void CenterPivot()
+    {
+        if (_selected < 0 || _selected >= _frames.Count)
+        {
+            return;
+        }
+        var f = _frames[_selected];
+        _px.Value = -(int)Math.Round(f.W / 2.0);
+        _py.Value = -(int)Math.Round(f.H / 2.0);
+        OnEditorChanged(); // pushes the new pivot into the frame + canvas and marks dirty
+    }
+
     private void SetEnabled(bool on)
     {
         _x.IsEnabled = _y.IsEnabled = _w.IsEnabled = _h.IsEnabled = _px.IsEnabled = _py.IsEnabled = on;
         _remove.IsEnabled = on;
+        _center.IsEnabled = on;
     }
 
     private Control Field(string label, IntStepper field)
