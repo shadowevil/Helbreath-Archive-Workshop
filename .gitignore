@@ -9,3 +9,10 @@ obj/
 # Local MCP registration: holds this install's per-machine loopback bearer token
 # (regenerated next to the exe). Each user creates their own; never commit the token.
 .mcp.json
+
+# Local-only build convenience: external/hba-lib is a manual junction to the sibling
+# Hba.Core repo (see Helbreath-Archive-Library); each machine creates its own.
+external/
+
+# Local test fixtures + scratch (sample .hba archives, images, logs) - not app source.
+test/
