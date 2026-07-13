@@ -19,6 +19,7 @@ public sealed class FrameEditorView : Border
     private readonly List<Frame> _frames;
     private readonly Action _onSave;
     private readonly Action _onDirty;
+    private readonly Action<bool> _onBeforeEdit; // snapshot for undo (bool = coalesce rapid changes)
 
     private readonly TextBlock _title = new();
     private readonly IntStepper _x = new(0, 65535);
@@ -31,12 +32,13 @@ public sealed class FrameEditorView : Border
     private readonly Button _center;
     private int _selected = -1;
 
-    public FrameEditorView(SpriteCanvas canvas, Entry entry, Action onSave, Action onDirty)
+    public FrameEditorView(SpriteCanvas canvas, Entry entry, Action onSave, Action onDirty, Action<bool> onBeforeEdit)
     {
         _canvas = canvas;
         _frames = entry.Sheet?.Frames ?? new List<Frame>();
         _onSave = onSave;
         _onDirty = onDirty;
+        _onBeforeEdit = onBeforeEdit;
 
         Dyn(this, BackgroundProperty, "HbaSideBarBrush");
         Dyn(this, BorderBrushProperty, "HbaBorderBrush");
@@ -76,12 +78,24 @@ public sealed class FrameEditorView : Border
         grid.Children.Add(body);
         Child = grid;
 
-        _canvas.FrameClicked += SelectFrame; // pure selection - not a mutation
-        _canvas.FrameChanged += i => { SelectFrame(i); _onDirty(); }; // resize / draw-new / pivot
+        // The canvas owns its own selection (including Ctrl+click multi-select); a click or edit on
+        // the canvas just refreshes this panel. Writing SelectedIndex back here would collapse a
+        // multi-selection down to one frame, so those paths use UpdatePanel, not SelectFrame.
+        _canvas.FrameClicked += UpdatePanel;
+        _canvas.FrameChanged += i => { UpdatePanel(i); _onDirty(); }; // resize / draw-new / pivot
         SelectFrame(_frames.Count > 0 ? 0 : -1);
     }
 
+    // External selection (tree frame node, automation): load the frame into the panel AND make it
+    // the canvas' single selection.
     public void SelectFrame(int index)
+    {
+        UpdatePanel(index);
+        _canvas.SelectedIndex = index;
+    }
+
+    // Loads a frame's values into the stepper panel WITHOUT touching the canvas selection.
+    private void UpdatePanel(int index)
     {
         if (index < 0 || index >= _frames.Count)
         {
@@ -96,7 +110,6 @@ public sealed class FrameEditorView : Border
         var f = _frames[index];
         _x.Value = f.X; _y.Value = f.Y; _w.Value = f.W; _h.Value = f.H;
         _px.Value = f.PivotX; _py.Value = f.PivotY;
-        _canvas.SelectedIndex = index;
     }
 
     // --- automation surface (Full mode) ----------------------------------------------
@@ -108,6 +121,7 @@ public sealed class FrameEditorView : Border
 
     public int AddFrameAt(int x, int y, int w, int h, int px, int py)
     {
+        _onBeforeEdit(false);
         _frames.Add(new Frame { X = Clamp16(x), Y = Clamp16(y), W = Clamp16(w), H = Clamp16(h), PivotX = ClampS16(px), PivotY = ClampS16(py) });
         _canvas.UpdateFrames(_frames);
         SelectFrame(_frames.Count - 1);
@@ -121,6 +135,7 @@ public sealed class FrameEditorView : Border
         {
             return false;
         }
+        _onBeforeEdit(false);
         var f = _frames[index];
         if (x is int xv) f.X = Clamp16(xv);
         if (y is int yv) f.Y = Clamp16(yv);
@@ -138,38 +153,11 @@ public sealed class FrameEditorView : Border
         return true;
     }
 
-    public bool RemoveFrameAt(int index)
-    {
-        if (index < 0 || index >= _frames.Count)
-        {
-            return false;
-        }
-        _frames.RemoveAt(index);
-        _canvas.SelectedIndex = -1;
-        _canvas.UpdateFrames(_frames);
-        SelectFrame(_frames.Count == 0 ? -1 : Math.Min(index, _frames.Count - 1));
-        _onDirty();
-        return true;
-    }
-
-    public bool CenterPivotAt(int index)
-    {
-        if (index < 0 || index >= _frames.Count)
-        {
-            return false;
-        }
-        var f = _frames[index];
-        f.PivotX = (short)-(int)Math.Round(f.W / 2.0);
-        f.PivotY = (short)-(int)Math.Round(f.H / 2.0);
-        _frames[index] = f;
-        _canvas.UpdateFrames(_frames);
-        if (index == _selected)
-        {
-            SelectFrame(index);
-        }
-        _onDirty();
-        return true;
-    }
+    // The pivot (origin) offset that snaps a frame's anchor to its centre. Convention: a pivot at
+    // image point p gives PivotX = X - p.X, so the centre (X + W/2, Y + H/2) is (-W/2, -H/2). Shared
+    // by this panel's Center Pivot button and the sheet-wide / single-frame center ops on MainWindow.
+    public static (short PivotX, short PivotY) CenteredPivot(Frame f) =>
+        ((short)-(int)Math.Round(f.W / 2.0), (short)-(int)Math.Round(f.H / 2.0));
 
     private static ushort Clamp16(int v) => (ushort)Math.Clamp(v, 0, 65535);
     private static short ClampS16(int v) => (short)Math.Clamp(v, -32768, 32767);
@@ -180,6 +168,7 @@ public sealed class FrameEditorView : Border
         {
             return;
         }
+        _onBeforeEdit(true); // coalesce rapid stepper edits into one undo step
         var f = _frames[_selected];
         f.X = (ushort)_x.Value;
         f.Y = (ushort)_y.Value;
@@ -194,6 +183,7 @@ public sealed class FrameEditorView : Border
 
     private void AddFrame()
     {
+        _onBeforeEdit(false);
         _frames.Add(new Frame { W = 16, H = 16 });
         _canvas.UpdateFrames(_frames);
         SelectFrame(_frames.Count - 1);
@@ -206,6 +196,7 @@ public sealed class FrameEditorView : Border
         {
             return;
         }
+        _onBeforeEdit(false);
         int i = _selected;
         _frames.RemoveAt(i);
         _canvas.SelectedIndex = -1;
@@ -223,9 +214,9 @@ public sealed class FrameEditorView : Border
         {
             return;
         }
-        var f = _frames[_selected];
-        _px.Value = -(int)Math.Round(f.W / 2.0);
-        _py.Value = -(int)Math.Round(f.H / 2.0);
+        var (px, py) = CenteredPivot(_frames[_selected]);
+        _px.Value = px;
+        _py.Value = py;
         OnEditorChanged(); // pushes the new pivot into the frame + canvas and marks dirty
     }
 

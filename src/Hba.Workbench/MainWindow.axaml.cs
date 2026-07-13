@@ -41,6 +41,14 @@ public partial class MainWindow : Window
     private OpenArchive? _activeOwner;
     private IntegrationController? _integration;
 
+    // Per-entry undo/redo history (frame + pixel edits of image/spritesheet entries).
+    private readonly Dictionary<Entry, EntryHistory> _history = new();
+    private const int UndoDepth = 60;
+    private bool _ctrlDown, _shiftDown; // live modifier state fed to the canvas legend
+    private TreeNode? _dragFrameNode;   // frame node being dragged to reorder
+    private Point _dragStart;
+    private TreeNode? _dropIndicatorNode; // frame node currently showing the insertion line
+
     public MainWindow()
     {
         InitializeComponent();
@@ -58,22 +66,26 @@ public partial class MainWindow : Window
         UpdateAutoSaveHeader();
         UpdateCompressionHeader();
         UpdateExtractFormatHeader();
+        UpdateCrosshairHeader();
         ShowPlaceholder("Open a .hba archive to browse its contents.");
 
         // Single-click a folder row (anywhere, not just the chevron) to expand/collapse it.
         Explorer.AddHandler(Gestures.TappedEvent, OnTreeTapped, Avalonia.Interactivity.RoutingStrategies.Bubble);
         Explorer.ContextRequested += OnContextRequested;
+
+        // Drag a frame node onto another frame of the SAME spritesheet to reorder it.
+        DragDrop.SetAllowDrop(Explorer, true);
+        Explorer.AddHandler(InputElement.PointerPressedEvent, OnTreePointerPressed, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Explorer.AddHandler(InputElement.PointerMovedEvent, OnTreePointerMoved, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+        Explorer.AddHandler(DragDrop.DragOverEvent, OnTreeDragOver);
+        Explorer.AddHandler(DragDrop.DropEvent, OnTreeDrop);
+
         Opened += OnWindowOpened;
 
-        // Ctrl+S saves the active archive (unless a focused editor already handled it).
-        KeyDown += (_, e) =>
-        {
-            if (e.Key == Key.S && e.KeyModifiers.HasFlag(KeyModifiers.Control))
-            {
-                SaveActive();
-                e.Handled = true;
-            }
-        };
+        // Ctrl+S saves; Ctrl+Z / Ctrl+Y undo/redo the current sheet (unless a focused text editor
+        // already handled the key). Key up/down also feeds the canvas legend's modifier highlight.
+        KeyDown += OnGlobalKeyDown;
+        KeyUp += OnGlobalKeyUp;
 
         InitIntegration();
         Closed += (_, _) => _integration?.Dispose();
@@ -296,6 +308,100 @@ public partial class MainWindow : Window
         {
             item.IsExpanded = !item.IsExpanded;
         }
+    }
+
+    // --- frame drag-drop (reorder within one sheet) ----------------------------------
+
+    private void OnTreePointerPressed(object? sender, PointerPressedEventArgs e)
+    {
+        // Remember a frame node under a left press as a potential drag source.
+        _dragFrameNode = e.GetCurrentPoint(Explorer).Properties.IsLeftButtonPressed
+            && FindTreeViewItem(e.Source as Visual)?.DataContext is TreeNode { IsFrame: true } node
+            ? node : null;
+        if (_dragFrameNode is not null)
+        {
+            _dragStart = e.GetPosition(Explorer);
+        }
+    }
+
+    private async void OnTreePointerMoved(object? sender, PointerEventArgs e)
+    {
+        if (_dragFrameNode is not { } src || !e.GetCurrentPoint(Explorer).Properties.IsLeftButtonPressed)
+        {
+            return;
+        }
+        var pos = e.GetPosition(Explorer);
+        if (Math.Abs(pos.X - _dragStart.X) < 4 && Math.Abs(pos.Y - _dragStart.Y) < 4)
+        {
+            return; // below the drag threshold - let it stay a click
+        }
+        _dragFrameNode = null; // begin the drag exactly once
+        var data = new DataObject();
+        data.Set("hba-frame", src);
+        await DragDrop.DoDragDrop(e, data, DragDropEffects.Move);
+        ClearDropIndicator(); // the drag ended (dropped or cancelled) - remove any lingering line
+    }
+
+    private void OnTreeDragOver(object? sender, DragEventArgs e)
+    {
+        if (DropTargetFrame(e) is { } d && FindTreeViewItem(e.Source as Visual) is { } item)
+        {
+            // Pointer in the bottom half of the row -> insert below the target, else above. Only
+            // move the line when the target/side actually changes, so hovering does not flicker.
+            bool below = e.GetPosition(item).Y > item.Bounds.Height / 2;
+            if (!ReferenceEquals(_dropIndicatorNode, d.Target) || d.Target.DropBelow != below)
+            {
+                ClearDropIndicator();
+                d.Target.DropAbove = !below;
+                d.Target.DropBelow = below;
+                _dropIndicatorNode = d.Target;
+            }
+            e.DragEffects = DragDropEffects.Move;
+        }
+        else
+        {
+            ClearDropIndicator();
+            e.DragEffects = DragDropEffects.None;
+        }
+        e.Handled = true;
+    }
+
+    private void OnTreeDrop(object? sender, DragEventArgs e)
+    {
+        if (DropTargetFrame(e) is { } d && FindTreeViewItem(e.Source as Visual) is { } item &&
+            d.Src.Owner is { } owner && d.Src.Entry is { } entry)
+        {
+            int from = d.Src.FrameIndex, t = d.Target.FrameIndex;
+            bool below = e.GetPosition(item).Y > item.Bounds.Height / 2;
+            int gap = below ? t + 1 : t;            // insertion gap in the original list
+            int to = from < gap ? gap - 1 : gap;    // adjust for removing the dragged frame first
+            MoveFrame(entry, owner, from, to);
+        }
+        ClearDropIndicator();
+        e.Handled = true;
+    }
+
+    private void ClearDropIndicator()
+    {
+        if (_dropIndicatorNode is { } n)
+        {
+            n.DropAbove = false;
+            n.DropBelow = false;
+            _dropIndicatorNode = null;
+        }
+    }
+
+    // The (source, target) frames of a drag, but only when both are frames of the SAME sheet - you
+    // can only reorder within one image asset, never drag a frame across assets.
+    private (TreeNode Src, TreeNode Target)? DropTargetFrame(DragEventArgs e)
+    {
+        if (e.Data.Get("hba-frame") is TreeNode { IsFrame: true } src &&
+            FindTreeViewItem(e.Source as Visual)?.DataContext is TreeNode { IsFrame: true } target &&
+            ReferenceEquals(src.Entry, target.Entry) && !ReferenceEquals(src, target))
+        {
+            return (src, target);
+        }
+        return null;
     }
 
     // --- window chrome ---------------------------------------------------------------
@@ -885,7 +991,7 @@ public partial class MainWindow : Window
 
         // Only one animation window at a time - reopen it for the current entry.
         _animationWindow?.Close();
-        var window = new AnimationWindow(BitmapUtil.FromRgba(entry.Raw, w, h), sheet.Frames, name, backdrop);
+        var window = new AnimationWindow(BitmapUtil.FromRgbaImmutable(entry.Raw, w, h), entry.Raw, sheet.Frames, name, backdrop);
         _animationWindow = window;
         window.Closed += (_, _) => { if (ReferenceEquals(_animationWindow, window)) _animationWindow = null; };
         window.Show(this);
@@ -1099,9 +1205,14 @@ public partial class MainWindow : Window
         canvas[Grid.RowProperty] = 0;
         root.Children.Add(canvas);
         _currentCanvas = canvas;
+        canvas.SetCrosshair(_settings.ShowCrosshair);
 
         if (entry.Type == EntryType.Spritesheet && owner is not null)
         {
+            // Interactive frame edits snapshot for undo; right-click raises the canvas frame menu.
+            canvas.BeforeEdit += coalesce => PushUndoFor(entry, coalesce);
+            canvas.FrameContextRequested += frameIdx => OpenCanvasContextMenu(entry, owner, frameIdx);
+
             root.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
             root.RowDefinitions.Add(new RowDefinition(new GridLength(118, GridUnitType.Pixel)) { MinHeight = 74 });
 
@@ -1115,7 +1226,7 @@ public partial class MainWindow : Window
             };
             root.Children.Add(splitter);
 
-            var editor = new FrameEditorView(canvas, entry, () => SaveOwner(owner), () => MarkDirty(owner));
+            var editor = new FrameEditorView(canvas, entry, () => SaveOwner(owner), () => { MarkDirty(owner); _animationWindow?.RefreshFrames(); }, coalesce => PushUndoFor(entry, coalesce));
             editor[Grid.RowProperty] = 2;
             root.Children.Add(editor);
             _currentFrameEditor = editor;
@@ -1248,7 +1359,8 @@ public partial class MainWindow : Window
             {
                 var canvas = new SpriteCanvas();
                 var frames = entry.Sheet?.Frames ?? new System.Collections.Generic.List<Frame>();
-                canvas.SetContent(BitmapUtil.FromRgba(entry.Raw, w, h), frames);
+                // Immutable so the renderer uploads the texture once instead of every frame.
+                canvas.SetContent(BitmapUtil.FromRgbaImmutable(entry.Raw, w, h), frames);
                 return BuildImageViewer(canvas, entry, owner);
             }
         }
@@ -1403,9 +1515,21 @@ public partial class MainWindow : Window
         {
             return;
         }
-        // Sprite frames stay "Frame XX" (not renamable); the manifest is read-only.
-        if (node.IsFrame || node.IsManifest)
+        if (node.IsManifest)
         {
+            return; // the synthesized manifest listing is read-only
+        }
+        // A sprite frame node gets its own per-frame menu (center pivot / delete that frame).
+        if (node.IsFrame)
+        {
+            if (node.Entry is { } fe && node.Owner is { } fo)
+            {
+                item.IsSelected = true;
+                var fmenu = new ContextMenu();
+                AddSingleFrameItems(fmenu.Items, fe, fo, node.FrameIndex);
+                fmenu.Open(item);
+                e.Handled = true;
+            }
             return;
         }
         item.IsSelected = true;
@@ -1439,11 +1563,43 @@ public partial class MainWindow : Window
     private ContextMenu BuildContextMenu(TreeNode node)
     {
         var menu = new ContextMenu();
-        if (node.Entry is not null)
+        if (node.Entry is { } entry)
         {
             menu.Items.Add(Mi("Replace...", () => ReplaceEntry(node)));
             menu.Items.Add(Mi("Extract...", () => ExtractEntry(node)));
             menu.Items.Add(Mi("Rename...", () => RenameNode(node)));
+
+            // Image tools: auto-detect frame rectangles from the pixels, and batch pivot edits
+            // over a sheet's frames. Only shown when the entry actually carries viewable pixels.
+            bool hasPixels = entry.Type is EntryType.Image or EntryType.Spritesheet
+                             && IsExtractableImage(entry, out _, out _);
+            bool hasFrames = entry is { Type: EntryType.Spritesheet, Sheet.Frames.Count: > 0 };
+            if (hasPixels || hasFrames)
+            {
+                menu.Items.Add(new Separator());
+                if (hasPixels)
+                {
+                    menu.Items.Add(Mi("Auto rectangle", () => AutoRectangle(node)));
+                    if (!hasFrames)
+                    {
+                        // No frames yet -> still offer import; it creates them (promoting a plain image).
+                        menu.Items.Add(Mi("Import frame data (JSON)...", () => ImportFramesJson(node)));
+                    }
+                }
+                if (hasFrames)
+                {
+                    var allFrames = new MenuItem { Header = "All frames" };
+                    allFrames.Items.Add(Mi("Center pivot", () => CenterAllPivots(node)));
+                    allFrames.Items.Add(Mi("Arrange / compact...", () => ArrangeFrames(node)));
+                    allFrames.Items.Add(new Separator());
+                    allFrames.Items.Add(Mi("Export frame data (JSON)...", () => ExportFramesJson(node)));
+                    allFrames.Items.Add(Mi("Import frame data (JSON)...", () => ImportFramesJson(node)));
+                    allFrames.Items.Add(new Separator());
+                    allFrames.Items.Add(MiDanger("Delete all frames", () => DeleteAllFramesNode(node)));
+                    menu.Items.Add(allFrames);
+                }
+            }
+
             menu.Items.Add(new Separator());
             menu.Items.Add(MiDanger("Delete", () => DeleteNode(node)));
         }
@@ -1646,6 +1802,53 @@ public partial class MainWindow : Window
         AfterStructuralEdit(owner);
     }
 
+    private static bool IsImagePath(string path) =>
+        path.EndsWith(".png", System.StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".webp", System.StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".bmp", System.StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".jpg", System.StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".jpeg", System.StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".gif", System.StringComparison.OrdinalIgnoreCase);
+
+    // Builds an archive entry from a file's bytes. An image file (by source extension) is decoded to
+    // straight-alpha RGBA and stored as an Image entry, so it renders and can be sliced with Auto
+    // rectangle - matching how .hba stores images (decoded pixels, not the encoded file). Anything
+    // else (or an image that fails to decode) is stored as raw Data. The Path is assigned by the
+    // caller (which uses the resulting Type to decide whether to keep the extension).
+    private static Entry MakeEntry(string sourcePath, byte[] bytes)
+    {
+        if (IsImagePath(sourcePath))
+        {
+            try
+            {
+                var (rgba, w, h) = BitmapUtil.DecodeRgba(bytes);
+                if (w > 0 && h > 0)
+                {
+                    return new Entry
+                    {
+                        Type = EntryType.Image,
+                        Raw = rgba,
+                        Image = new ImageMeta { Width = (ushort)w, Height = (ushort)h, LogicalW = (ushort)w, LogicalH = (ushort)h },
+                    };
+                }
+            }
+            catch
+            {
+                // not a decodable image after all - fall through to raw Data
+            }
+        }
+        return new Entry { Type = EntryType.Data, Raw = bytes };
+    }
+
+    // The stored entry path: an Image entry becomes raw RGBA (no longer a file format), so it is
+    // stored extension-less; anything kept in its own format - data/json, fonts, audio, or an image
+    // that failed to decode and stayed raw Data - keeps its extension (the viewer and game paths
+    // rely on it). Only strips a trailing image extension.
+    private static string NamePathFor(string desiredPath, EntryType type) =>
+        type == EntryType.Image && IsImagePath(desiredPath)
+            ? desiredPath[..desiredPath.LastIndexOf('.')]
+            : desiredPath;
+
     private async void AddFile(TreeNode node)
     {
         if (node.Owner is not { } owner)
@@ -1663,21 +1866,29 @@ public partial class MainWindow : Window
         }
         string local = files[0].Path.LocalPath;
         byte[] bytes = await System.IO.File.ReadAllBytesAsync(local);
+        // Decode up-front so the suggested name reflects whether the file actually became a
+        // format-less Image (extension dropped) or stayed in its own format (extension kept).
+        var entry = MakeEntry(local, bytes);
         string prefix = node.IsArchiveRoot ? "" : node.FullPath;
-        string fileName = System.IO.Path.GetFileName(local);
-        string suggested = prefix.Length == 0 ? fileName : prefix + "/" + fileName;
+        string baseName = entry.Type == EntryType.Image
+            ? System.IO.Path.GetFileNameWithoutExtension(local)
+            : System.IO.Path.GetFileName(local);
+        string suggested = prefix.Length == 0 ? baseName : prefix + "/" + baseName;
         string? target = await InputDialog.Show(this, "Add file", "Entry path in archive:", suggested);
         if (string.IsNullOrWhiteSpace(target))
         {
             return;
         }
-        var entry = new Entry { Path = target, Raw = bytes, Type = EntryType.Data };
-        if (owner.Archive.Contains(target))
+        entry.Path = NamePathFor(target, entry.Type);
+        if (owner.Archive.Contains(entry.Path))
         {
-            owner.Archive.Remove(target);
+            owner.Archive.Remove(entry.Path);
         }
         owner.Archive.Add(entry);
         AfterStructuralEdit(owner);
+        StatusText.Text = entry.Type == EntryType.Image
+            ? $"Added {entry.Path} (image {entry.Image!.Width}x{entry.Image.Height})"
+            : $"Added {entry.Path} ({bytes.Length:N0} bytes)";
     }
 
     // Creates a virtual folder node in the tree. Folders are path-derived, so an empty one is
@@ -1763,6 +1974,896 @@ public partial class MainWindow : Window
         StatusText.Text = $"Replaced {entry.Path}";
     }
 
+    // --- image analysis --------------------------------------------------------------
+
+    // Auto-detects frame rectangles from an image's pixels: every group of touching (8-connected)
+    // non-transparent pixels gets a tight bounding box, then any boxes that overlap are fused into
+    // one enclosing box. A plain image is promoted to a spritesheet so the detected frames have a
+    // home (its pixels are untouched); a spritesheet's frames are replaced with the detection.
+    // Unpacks a tree node's entry + owner (both are nullable on a node) and runs an op on them; the
+    // shared guard for every entry-level context-menu action.
+    private static void OnEntryNode(TreeNode node, Action<Entry, OpenArchive> op)
+    {
+        if (node.Owner is { } owner && node.Entry is { } entry)
+        {
+            op(entry, owner);
+        }
+    }
+
+    private void AutoRectangle(TreeNode node) =>
+        OnEntryNode(node, (e, o) => StatusText.Text = ApplyAutoRectangle(e, o).Msg);
+
+    // Detects frame rectangles from the entry's pixels (see DetectRectangles) and installs them,
+    // promoting a plain image to a spritesheet so the frames have a home (pixels unchanged). Shared
+    // by the context menu and the auto_rectangle automation tool. Returns (ok, message).
+    private (bool Ok, string Msg) ApplyAutoRectangle(Entry entry, OpenArchive owner)
+    {
+        if (entry.Type is not (EntryType.Image or EntryType.Spritesheet) || !IsExtractableImage(entry, out int w, out int h))
+        {
+            return (false, "Auto rectangle needs an image entry with viewable pixels.");
+        }
+
+        PushUndoFor(entry, false);
+        // Skip pixels already covered by existing frames so re-running only finds NEW regions.
+        var frames = DetectRectangles(entry.Raw, w, h, entry.Sheet?.Frames);
+
+        if (entry.Type == EntryType.Image)
+        {
+            // Rectangles live on a spritesheet, so promote the image in place (pixels unchanged).
+            entry.Sheet = new SpritesheetMeta
+            {
+                SheetW = (ushort)w,
+                SheetH = (ushort)h,
+                LogicalW = entry.Image?.LogicalW ?? 0,
+                LogicalH = entry.Image?.LogicalH ?? 0,
+                Frames = frames,
+            };
+            entry.Image = null;
+            entry.Type = EntryType.Spritesheet;
+        }
+        else
+        {
+            // Additive: keep the existing frames, append the newly detected ones.
+            entry.Sheet!.Frames.AddRange(frames);
+        }
+
+        // Promotion/frame-count changes alter the tree (frame children), so refresh it and, if this
+        // entry is on screen, rebuild the viewer to bring up the frame editor over the new frames.
+        AfterStructuralEdit(owner);
+        if (ReferenceEquals(_currentEntry, entry))
+        {
+            ShowEntry(entry, owner);
+        }
+        return (true, $"Auto rectangle: {frames.Count} new frame{(frames.Count == 1 ? "" : "s")} detected.");
+    }
+
+    // Snaps every frame's pivot to its centre (batch of the frame editor's Center Pivot). Mirrors
+    // that convention: a pivot at image point p is PivotX = X - p.X, so the frame centre is (-W/2, -H/2).
+    private void CenterAllPivots(TreeNode node) =>
+        OnEntryNode(node, (e, o) => StatusText.Text = ApplyCenterAllPivots(e, o).Msg);
+
+    // Snaps every frame's pivot to the frame centre (batch of the frame editor's Center Pivot, same
+    // (-W/2, -H/2) convention). Shared by the context menu and the center_all_pivots automation
+    // tool. Returns (ok, message).
+    private (bool Ok, string Msg) ApplyCenterAllPivots(Entry entry, OpenArchive owner)
+    {
+        if (entry is not { Type: EntryType.Spritesheet, Sheet: { } sheet })
+        {
+            return (false, "Center pivot needs a spritesheet entry.");
+        }
+        if (sheet.Frames.Count == 0)
+        {
+            return (false, "No frames to center.");
+        }
+        PushUndoFor(entry, false);
+        for (int i = 0; i < sheet.Frames.Count; i++)
+        {
+            var f = sheet.Frames[i];
+            (f.PivotX, f.PivotY) = FrameEditorView.CenteredPivot(f);
+            sheet.Frames[i] = f;
+        }
+        RefreshFramesInPlace(entry, owner, _currentCanvas?.SelectedIndex ?? -1);
+        return (true, $"Centered pivot on {sheet.Frames.Count} frame{(sheet.Frames.Count == 1 ? "" : "s")}.");
+    }
+
+    // Groups an image's non-transparent (alpha > 0) pixels into frame rectangles. Touching pixels
+    // (8-connected) form one group with a tight bounding box; any two boxes that overlap are then
+    // merged into their union until none intersect. Frames come back in reading order (top-to-bottom,
+    // then left-to-right). Assumes rgba is straight RGBA8, w*h*4 bytes. Pixels already covered by a
+    // frame in `ignore` are skipped, so re-running only turns up regions not yet framed.
+    private static List<Frame> DetectRectangles(byte[] rgba, int w, int h, IReadOnlyList<Frame>? ignore = null)
+    {
+        // First pass: flood-fill connected components of set pixels, tracking each one's bounds.
+        // Boxes are inclusive (X1/Y1 are the last set column/row).
+        var boxes = new List<(int X0, int Y0, int X1, int Y1)>();
+        var visited = new bool[w * h];
+        if (ignore is not null)
+        {
+            foreach (var f in ignore)
+            {
+                int fx0 = System.Math.Clamp(f.X, 0, w), fy0 = System.Math.Clamp(f.Y, 0, h);
+                int fx1 = System.Math.Clamp(f.X + f.W, 0, w), fy1 = System.Math.Clamp(f.Y + f.H, 0, h);
+                for (int yy = fy0; yy < fy1; yy++)
+                {
+                    for (int xx = fx0; xx < fx1; xx++)
+                    {
+                        visited[yy * w + xx] = true; // pre-mark existing-frame pixels as consumed
+                    }
+                }
+            }
+        }
+        var stack = new Stack<int>();
+        for (int start = 0; start < visited.Length; start++)
+        {
+            if (visited[start] || rgba[start * 4 + 3] == 0)
+            {
+                continue;
+            }
+            int minX = w, minY = h, maxX = -1, maxY = -1;
+            visited[start] = true;
+            stack.Push(start);
+            while (stack.Count > 0)
+            {
+                int p = stack.Pop();
+                int px = p % w, py = p / w;
+                if (px < minX) minX = px;
+                if (px > maxX) maxX = px;
+                if (py < minY) minY = py;
+                if (py > maxY) maxY = py;
+                for (int dy = -1; dy <= 1; dy++)
+                {
+                    int ny = py + dy;
+                    if (ny < 0 || ny >= h) continue;
+                    for (int dx = -1; dx <= 1; dx++)
+                    {
+                        int nx = px + dx;
+                        if ((dx == 0 && dy == 0) || nx < 0 || nx >= w) continue;
+                        int np = ny * w + nx;
+                        if (!visited[np] && rgba[np * 4 + 3] != 0)
+                        {
+                            visited[np] = true;
+                            stack.Push(np);
+                        }
+                    }
+                }
+            }
+            boxes.Add((minX, minY, maxX, maxY));
+        }
+
+        // Second pass: fuse overlapping boxes (separate groups can still share bounding-box area).
+        // Each merge grows a box and can create a new overlap, so sweep until a full pass is clean.
+        bool mergedAny = true;
+        while (mergedAny)
+        {
+            mergedAny = false;
+            for (int i = 0; i < boxes.Count; i++)
+            {
+                for (int j = i + 1; j < boxes.Count; j++)
+                {
+                    var a = boxes[i];
+                    var b = boxes[j];
+                    if (a.X0 <= b.X1 && b.X0 <= a.X1 && a.Y0 <= b.Y1 && b.Y0 <= a.Y1)
+                    {
+                        boxes[i] = (System.Math.Min(a.X0, b.X0), System.Math.Min(a.Y0, b.Y0),
+                                    System.Math.Max(a.X1, b.X1), System.Math.Max(a.Y1, b.Y1));
+                        boxes.RemoveAt(j);
+                        j--; // re-test the enlarged box against the rest
+                        mergedAny = true;
+                    }
+                }
+            }
+        }
+
+        boxes.Sort((a, b) => a.Y0 != b.Y0 ? a.Y0 - b.Y0 : a.X0 - b.X0);
+        var frames = new List<Frame>(boxes.Count);
+        foreach (var b in boxes)
+        {
+            frames.Add(new Frame
+            {
+                X = (ushort)b.X0,
+                Y = (ushort)b.Y0,
+                W = (ushort)(b.X1 - b.X0 + 1),
+                H = (ushort)(b.Y1 - b.Y0 + 1),
+            });
+        }
+        return frames;
+    }
+
+    // --- frame operations (combine / delete / arrange) -------------------------------
+
+    // Combines the canvas' multi-selection (Ctrl+click) into one frame = the bounding-box union of
+    // the selected frames; the union's pivot resets to (0,0). Removes the originals, appends the union.
+    private void CombineFrames(Entry entry, OpenArchive owner)
+    {
+        var indices = _currentCanvas?.SelectedIndices.ToArray() ?? System.Array.Empty<int>();
+        StatusText.Text = CombineFramesByIndices(entry, owner, indices).Msg;
+    }
+
+    // Replaces the given frames with one frame = their bounding-box union (pivot reset to 0,0).
+    // Shared by the canvas Combine menu and the combine_frames automation tool.
+    private (bool Ok, string Msg) CombineFramesByIndices(Entry entry, OpenArchive owner, IReadOnlyList<int> indices)
+    {
+        if (entry.Sheet is not { } sheet)
+        {
+            return (false, "Combine needs a spritesheet entry.");
+        }
+        var sel = indices.Where(i => i >= 0 && i < sheet.Frames.Count).Distinct().OrderBy(i => i).ToList();
+        if (sel.Count < 2)
+        {
+            return (false, "Select two or more frames to combine (Ctrl+click on the canvas).");
+        }
+        PushUndoFor(entry, false);
+        int minX = int.MaxValue, minY = int.MaxValue, maxX = int.MinValue, maxY = int.MinValue;
+        foreach (int i in sel)
+        {
+            var f = sheet.Frames[i];
+            minX = Math.Min(minX, f.X); minY = Math.Min(minY, f.Y);
+            maxX = Math.Max(maxX, f.X + f.W); maxY = Math.Max(maxY, f.Y + f.H);
+        }
+        for (int k = sel.Count - 1; k >= 0; k--)
+        {
+            sheet.Frames.RemoveAt(sel[k]);
+        }
+        sheet.Frames.Add(new Frame { X = (ushort)minX, Y = (ushort)minY, W = (ushort)(maxX - minX), H = (ushort)(maxY - minY) });
+        RefreshFramesView(entry, owner, sheet.Frames.Count - 1);
+        return (true, $"Combined {sel.Count} frames into one.");
+    }
+
+    // Deletes one frame. Shared core (used by the tree/canvas menus and the remove_frame tool) plus a
+    // thin UI wrapper that surfaces the result in the status bar.
+    private (bool Ok, string Msg) DeleteFrameCore(Entry entry, OpenArchive owner, int index)
+    {
+        if (entry.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
+        {
+            return (false, $"frame index {index} out of range.");
+        }
+        PushUndoFor(entry, false);
+        sheet.Frames.RemoveAt(index);
+        int sel = sheet.Frames.Count == 0 ? -1 : Math.Min(index, sheet.Frames.Count - 1);
+        RefreshFramesView(entry, owner, sel);
+        return (true, $"Deleted frame {index}.");
+    }
+
+    private void DeleteFrame(Entry entry, OpenArchive owner, int index) =>
+        StatusText.Text = DeleteFrameCore(entry, owner, index).Msg;
+
+    // Centers one frame's pivot. Shared core (tree/canvas menus + center_pivot tool) plus a UI wrapper.
+    private (bool Ok, string Msg) CenterPivotFrameCore(Entry entry, OpenArchive owner, int index)
+    {
+        if (entry.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
+        {
+            return (false, $"frame index {index} out of range.");
+        }
+        PushUndoFor(entry, false);
+        var f = sheet.Frames[index];
+        (f.PivotX, f.PivotY) = FrameEditorView.CenteredPivot(f);
+        sheet.Frames[index] = f;
+        RefreshFramesInPlace(entry, owner, index);
+        return (true, $"Centered pivot of frame {index}.");
+    }
+
+    private void CenterPivotFrame(Entry entry, OpenArchive owner, int index) =>
+        StatusText.Text = CenterPivotFrameCore(entry, owner, index).Msg;
+
+    // Reorders a frame: moves the frame at `from` to index `to` within its sheet. The basis for
+    // Move up (to = from-1), Move down (to = from+1), Set index, drag-drop, and the move_frame tool.
+    private (bool Ok, string Msg) MoveFrameCore(Entry entry, OpenArchive owner, int from, int to)
+    {
+        if (entry.Sheet is not { } sheet)
+        {
+            return (false, "Move needs a spritesheet entry.");
+        }
+        int n = sheet.Frames.Count;
+        if (from < 0 || from >= n)
+        {
+            return (false, $"frame index {from} out of range (0..{n - 1}).");
+        }
+        to = Math.Clamp(to, 0, n - 1);
+        if (to == from)
+        {
+            return (true, $"Frame {from} is already at index {to}.");
+        }
+        PushUndoFor(entry, false);
+        var f = sheet.Frames[from];
+        sheet.Frames.RemoveAt(from);
+        sheet.Frames.Insert(to, f);
+        RefreshFramesView(entry, owner, to); // reselect the frame at its new index
+        return (true, $"Moved frame {from} -> {to}.");
+    }
+
+    private void MoveFrame(Entry entry, OpenArchive owner, int from, int to) =>
+        StatusText.Text = MoveFrameCore(entry, owner, from, to).Msg;
+
+    private async void SetFrameIndex(Entry entry, OpenArchive owner, int from)
+    {
+        int n = entry.Sheet?.Frames.Count ?? 0;
+        string? input = await InputDialog.Show(this, "Set frame index", $"New index (0..{n - 1}):", from.ToString());
+        if (!string.IsNullOrWhiteSpace(input) && int.TryParse(input.Trim(), out int to))
+        {
+            MoveFrame(entry, owner, from, to);
+        }
+    }
+
+    // --- per-frame image + frame-table I/O -------------------------------------------
+
+    // Crops a frame's rectangle out of the sheet's straight-RGBA pixels into a tight W*H*4 buffer.
+    private static byte[] CropFrameRgba(byte[] sheet, int sheetW, int sheetH, Frame f)
+    {
+        var dst = new byte[f.W * f.H * 4];
+        Pixels.CopyRect(sheet, sheetW, sheetH, f.X, f.Y, dst, f.W, f.H, 0, 0, f.W, f.H);
+        return dst;
+    }
+
+    // Writes a W*H*4 buffer into a copy of the sheet at the frame's position, returning the new
+    // pixels (never mutates the original array - undo snapshots share it by reference).
+    private static byte[] SheetWithFrameReplaced(byte[] sheet, int sheetW, int sheetH, Frame f, byte[] src)
+    {
+        var dst = (byte[])sheet.Clone();
+        Pixels.CopyRect(src, f.W, f.H, 0, 0, dst, sheetW, sheetH, f.X, f.Y, f.W, f.H);
+        return dst;
+    }
+
+    private (bool Ok, string Msg) ExtractFrameCore(Entry entry, int index, string destFile, string? format)
+    {
+        if (entry.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
+        {
+            return (false, $"frame index {index} out of range.");
+        }
+        if (!IsExtractableImage(entry, out int w, out int h))
+        {
+            return (false, "this sheet has no viewable pixel data.");
+        }
+        var f = sheet.Frames[index];
+        if (f.W == 0 || f.H == 0)
+        {
+            return (false, $"frame {index} has zero size.");
+        }
+        string fmt = destFile.EndsWith(".webp", System.StringComparison.OrdinalIgnoreCase) ? "webp"
+            : destFile.EndsWith(".png", System.StringComparison.OrdinalIgnoreCase) ? "png"
+            : BitmapUtil.NormalizeImageFormat(format ?? _settings.ExtractImageFormat);
+        try
+        {
+            byte[] encoded = BitmapUtil.EncodeRgba(CropFrameRgba(entry.Raw, w, h, f), f.W, f.H, fmt);
+            System.IO.File.WriteAllBytes(destFile, encoded);
+        }
+        catch (System.Exception ex) { return (false, $"extract failed: {ex.Message}"); }
+        return (true, $"Extracted frame {index} ({f.W}x{f.H}) as {fmt.ToUpperInvariant()} to {destFile}.");
+    }
+
+    private (bool Ok, string Msg) ReplaceFrameCore(Entry entry, OpenArchive owner, int index, byte[] imageBytes)
+    {
+        if (entry.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
+        {
+            return (false, $"frame index {index} out of range.");
+        }
+        if (!IsExtractableImage(entry, out int w, out int h))
+        {
+            return (false, "this sheet has no viewable pixel data.");
+        }
+        var f = sheet.Frames[index];
+        byte[] rgba; int iw, ih;
+        try { (rgba, iw, ih) = BitmapUtil.DecodeRgba(imageBytes); }
+        catch (System.Exception ex) { return (false, $"could not decode image: {ex.Message}"); }
+        if (iw != f.W || ih != f.H)
+        {
+            return (false, $"image is {iw}x{ih} but frame {index} is {f.W}x{f.H} - the replacement must match the frame size exactly.");
+        }
+        PushUndoFor(entry, false);
+        entry.Raw = SheetWithFrameReplaced(entry.Raw, w, h, f, rgba);
+        entry.ContentHash = Hba.Core.Hashing.HashContent(entry.Raw);
+        MarkDirty(owner);
+        if (ReferenceEquals(_currentEntry, entry))
+        {
+            ShowEntry(entry, owner); // pixels changed -> rebuild the viewer
+        }
+        return (true, $"Replaced frame {index} ({f.W}x{f.H}).");
+    }
+
+    // The frame table as pretty JSON: sheet dims plus every frame's x/y/w/h/pivot.
+    private static string FramesToJson(SpritesheetMeta sheet) =>
+        System.Text.Json.JsonSerializer.Serialize(new
+        {
+            sheetW = (int)sheet.SheetW,
+            sheetH = (int)sheet.SheetH,
+            frames = sheet.Frames.ConvertAll(f => new { x = (int)f.X, y = (int)f.Y, w = (int)f.W, h = (int)f.H, pivotX = (int)f.PivotX, pivotY = (int)f.PivotY }),
+        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+
+    private static int JsonInt(System.Text.Json.JsonElement el, string name) =>
+        el.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Number && v.TryGetInt32(out int i) ? i : 0;
+
+    // Replaces the sheet's frame table from JSON (accepts {"frames":[...]} or a bare [...] array). A
+    // plain image (or a sheet with no frames) is fine - importing is how you give it frames.
+    private (bool Ok, string Msg) ImportFramesJsonCore(Entry entry, OpenArchive owner, string json)
+    {
+        if (entry.Type is not (EntryType.Image or EntryType.Spritesheet) || !IsExtractableImage(entry, out int w, out int h))
+        {
+            return (false, "importing frames needs an image or spritesheet entry with viewable pixels.");
+        }
+        var parsed = new List<Frame>();
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(json);
+            var arr = doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array ? doc.RootElement
+                : doc.RootElement.TryGetProperty("frames", out var fr) ? fr : default;
+            if (arr.ValueKind != System.Text.Json.JsonValueKind.Array)
+            {
+                return (false, "JSON has no 'frames' array.");
+            }
+            foreach (var el in arr.EnumerateArray())
+            {
+                parsed.Add(new Frame
+                {
+                    X = (ushort)Math.Clamp(JsonInt(el, "x"), 0, 65535),
+                    Y = (ushort)Math.Clamp(JsonInt(el, "y"), 0, 65535),
+                    W = (ushort)Math.Clamp(JsonInt(el, "w"), 0, 65535),
+                    H = (ushort)Math.Clamp(JsonInt(el, "h"), 0, 65535),
+                    PivotX = (short)Math.Clamp(JsonInt(el, "pivotX"), -32768, 32767),
+                    PivotY = (short)Math.Clamp(JsonInt(el, "pivotY"), -32768, 32767),
+                });
+            }
+        }
+        catch (System.Exception ex) { return (false, $"invalid frame JSON: {ex.Message}"); }
+        PushUndoFor(entry, false);
+        // Promote a plain image to a spritesheet so the imported frames have a home (pixels unchanged).
+        bool promoted = entry.Sheet is null;
+        var sheet = entry.Sheet ??= new SpritesheetMeta
+        {
+            SheetW = (ushort)w,
+            SheetH = (ushort)h,
+            LogicalW = entry.Image?.LogicalW ?? 0,
+            LogicalH = entry.Image?.LogicalH ?? 0,
+        };
+        if (promoted)
+        {
+            entry.Image = null;
+            entry.Type = EntryType.Spritesheet;
+        }
+        sheet.Frames.Clear();
+        sheet.Frames.AddRange(parsed);
+        if (promoted)
+        {
+            // The type + tree structure changed, so rebuild the tree and, if on screen, the viewer (to
+            // bring up the frame editor over the imported frames). Otherwise an in-place refresh suffices.
+            MarkDirty(owner);
+            RefreshRoot(owner);
+            if (ReferenceEquals(_currentEntry, entry)) { ShowEntry(entry, owner); }
+        }
+        else
+        {
+            RefreshFramesView(entry, owner, parsed.Count > 0 ? 0 : -1);
+        }
+        return (true, $"Imported {parsed.Count} frame{(parsed.Count == 1 ? "" : "s")} from JSON{(promoted ? " (promoted to spritesheet)" : "")}.");
+    }
+
+    private async void ExtractFrame(Entry entry, OpenArchive owner, int index)
+    {
+        if (entry.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
+        {
+            return;
+        }
+        string preferred = BitmapUtil.NormalizeImageFormat(_settings.ExtractImageFormat);
+        var choices = new List<FilePickerFileType>
+        {
+            new("PNG image") { Patterns = new[] { "*.png" } },
+            new("WebP image") { Patterns = new[] { "*.webp" } },
+        };
+        if (preferred == "webp") { (choices[0], choices[1]) = (choices[1], choices[0]); }
+        int slash = entry.Path.LastIndexOf('/');
+        string baseName = slash >= 0 ? entry.Path[(slash + 1)..] : entry.Path;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = $"Extract frame {index}",
+            SuggestedFileName = $"{baseName}_{index:D2}.{preferred}",
+            FileTypeChoices = choices,
+            DefaultExtension = preferred,
+        });
+        if (file is not null)
+        {
+            StatusText.Text = ExtractFrameCore(entry, index, file.Path.LocalPath, null).Msg;
+        }
+    }
+
+    private async void ReplaceFrame(Entry entry, OpenArchive owner, int index)
+    {
+        if (entry.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
+        {
+            return;
+        }
+        var f = sheet.Frames[index];
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = $"Replace frame {index}  (image must be {f.W}x{f.H})",
+            AllowMultiple = false,
+        });
+        if (files.Count == 0)
+        {
+            return;
+        }
+        byte[] bytes = await System.IO.File.ReadAllBytesAsync(files[0].Path.LocalPath);
+        StatusText.Text = ReplaceFrameCore(entry, owner, index, bytes).Msg;
+    }
+
+    private async void ExportFramesJson(TreeNode node)
+    {
+        if (node.Entry is not { Sheet: { } sheet } entry)
+        {
+            return;
+        }
+        int slash = entry.Path.LastIndexOf('/');
+        string baseName = slash >= 0 ? entry.Path[(slash + 1)..] : entry.Path;
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Export frame data (JSON)",
+            SuggestedFileName = $"{baseName}.frames.json",
+            DefaultExtension = "json",
+            FileTypeChoices = new[] { new FilePickerFileType("JSON") { Patterns = new[] { "*.json" } } },
+        });
+        if (file is null)
+        {
+            return;
+        }
+        try
+        {
+            await System.IO.File.WriteAllTextAsync(file.Path.LocalPath, FramesToJson(sheet));
+            StatusText.Text = $"Exported {sheet.Frames.Count} frames to {file.Path.LocalPath}";
+        }
+        catch (System.Exception ex) { StatusText.Text = $"Export failed: {ex.Message}"; }
+    }
+
+    private async void ImportFramesJson(TreeNode node)
+    {
+        if (node.Owner is not { } owner || node.Entry is not { } entry)
+        {
+            return; // ImportFramesJsonCore validates the entry has viewable pixels
+        }
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Import frame data (JSON)",
+            AllowMultiple = false,
+            FileTypeFilter = new[] { new FilePickerFileType("JSON") { Patterns = new[] { "*.json" } }, FilePickerFileTypes.All },
+        });
+        if (files.Count == 0)
+        {
+            return;
+        }
+        string json = await System.IO.File.ReadAllTextAsync(files[0].Path.LocalPath);
+        StatusText.Text = ImportFramesJsonCore(entry, owner, json).Msg;
+    }
+
+    // Builds the reorder items (Move up / Move down / Set index) for a single frame's context menu.
+    private void AddFrameMoveItems(ItemCollection items, Entry entry, OpenArchive owner, int index)
+    {
+        int count = entry.Sheet?.Frames.Count ?? 0;
+        var up = Mi("Move up", () => MoveFrame(entry, owner, index, index - 1));
+        up.IsEnabled = index > 0;
+        var down = Mi("Move down", () => MoveFrame(entry, owner, index, index + 1));
+        down.IsEnabled = index < count - 1;
+        items.Add(up);
+        items.Add(down);
+        items.Add(Mi("Set index...", () => SetFrameIndex(entry, owner, index)));
+    }
+
+    // The full single-frame context menu (shared by the tree frame node and the canvas): extract /
+    // replace pixels, reorder, center pivot, delete.
+    private void AddSingleFrameItems(ItemCollection items, Entry entry, OpenArchive owner, int index)
+    {
+        items.Add(Mi("Extract frame...", () => ExtractFrame(entry, owner, index)));
+        items.Add(Mi("Replace frame...", () => ReplaceFrame(entry, owner, index)));
+        items.Add(new Separator());
+        AddFrameMoveItems(items, entry, owner, index);
+        items.Add(new Separator());
+        items.Add(Mi("Center pivot", () => CenterPivotFrame(entry, owner, index)));
+        items.Add(MiDanger("Delete", () => DeleteFrame(entry, owner, index)));
+    }
+
+    private async void DeleteAllFrames(Entry entry, OpenArchive owner)
+    {
+        if (entry.Sheet is not { Frames.Count: > 0 } sheet)
+        {
+            StatusText.Text = "No frames to delete.";
+            return;
+        }
+        int n = sheet.Frames.Count;
+        if (!await ConfirmDialog.Ask(this, "Delete all frames",
+                $"Delete all {n} frames from \"{entry.Path}\"? The image is kept - only the frame rectangles are removed.", "Delete all"))
+        {
+            return;
+        }
+        StatusText.Text = DeleteAllFramesCore(entry, owner).Msg;
+    }
+
+    // Confirm-less clear (Full-mode automation is already authorized). Shared by the UI's
+    // confirmed delete and the delete_all_frames tool.
+    private (bool Ok, string Msg) DeleteAllFramesCore(Entry entry, OpenArchive owner)
+    {
+        if (entry.Sheet is not { Frames.Count: > 0 } sheet)
+        {
+            return (false, "No frames to delete.");
+        }
+        int n = sheet.Frames.Count;
+        PushUndoFor(entry, false);
+        sheet.Frames.Clear();
+        RefreshFramesView(entry, owner, -1);
+        return (true, $"Deleted all {n} frames.");
+    }
+
+    // Opens the arrange/compact dialog and, on OK, repacks the sheet in place: crops to the frames
+    // and lays them out per the chosen options, replacing the pixels + frame table.
+    private async void ArrangeFramesCore(Entry entry, OpenArchive owner)
+    {
+        if (entry is not { Type: EntryType.Spritesheet, Sheet.Frames.Count: > 0 } || !IsExtractableImage(entry, out int w, out int h))
+        {
+            StatusText.Text = "Arrange needs a spritesheet with frames and viewable pixels.";
+            return;
+        }
+        var result = await ArrangeDialog.Show(this, entry.Raw, w, h, entry.Sheet!.Frames);
+        if (result is not null)
+        {
+            StatusText.Text = ApplyArrangeResult(entry, owner, result).Msg;
+        }
+    }
+
+    // Applies a packed result to the sheet in place (new pixels + size + frame table). Shared by
+    // the arrange dialog's Apply and the arrange_frames tool.
+    private (bool Ok, string Msg) ApplyArrangeResult(Entry entry, OpenArchive owner, ArrangeResult result)
+    {
+        if (entry.Sheet is not { } sheet)
+        {
+            return (false, "Arrange needs a spritesheet entry.");
+        }
+        PushUndoFor(entry, false);
+        entry.Raw = result.Rgba;
+        entry.ContentHash = Hba.Core.Hashing.HashContent(entry.Raw);
+        sheet.SheetW = (ushort)result.Width;
+        sheet.SheetH = (ushort)result.Height;
+        sheet.Frames.Clear();
+        sheet.Frames.AddRange(result.Frames);
+        MarkDirty(owner);
+        RefreshRoot(owner);
+        if (ReferenceEquals(_currentEntry, entry))
+        {
+            ShowEntry(entry, owner); // pixels changed -> rebuild the viewer
+        }
+        return (true, $"Arranged {result.Frames.Count} frames into {result.Width}x{result.Height}.");
+    }
+
+    // Node-menu wrappers (unpack the entry + owner from the tree node via OnEntryNode).
+    private void ArrangeFrames(TreeNode node) => OnEntryNode(node, ArrangeFramesCore);
+
+    private void DeleteAllFramesNode(TreeNode node) => OnEntryNode(node, DeleteAllFrames);
+
+    // Shared refresh after a frame-count change on the current sheet: rebuild the tree's frame
+    // children, then update the live canvas + editor panel and mark the archive dirty.
+    private void RefreshFramesView(Entry entry, OpenArchive owner, int selectIndex)
+    {
+        MarkDirty(owner);
+        RefreshRoot(owner);
+        if (ReferenceEquals(_currentEntry, entry) && entry.Sheet is { } sheet)
+        {
+            if (_currentCanvas is not null)
+            {
+                _currentCanvas.UpdateFrames(sheet.Frames);
+                _currentCanvas.SelectedIndex = selectIndex;
+            }
+            _currentFrameEditor?.SelectFrame(selectIndex);
+        }
+        _animationWindow?.RefreshFrames(); // keep an open playback window in sync with the frame edit
+    }
+
+    // Refresh after an in-place frame edit (pivots/attributes, NO count change): mark dirty and, if
+    // the entry is on screen, push the mutated frames to the canvas + reselect - WITHOUT rebuilding
+    // the tree (the frame nodes are unchanged), unlike RefreshFramesView.
+    private void RefreshFramesInPlace(Entry entry, OpenArchive owner, int selectIndex)
+    {
+        MarkDirty(owner);
+        if (ReferenceEquals(_currentEntry, entry) && entry.Sheet is { } sheet)
+        {
+            _currentCanvas?.UpdateFrames(sheet.Frames);
+            _currentFrameEditor?.SelectFrame(selectIndex);
+        }
+        _animationWindow?.RefreshFrames(); // keep an open playback window in sync with the pivot edit
+    }
+
+    // Builds and opens the canvas right-click menu: Combine (for a 2+ multi-selection) plus
+    // Center pivot / Delete for the frame under the cursor.
+    private void OpenCanvasContextMenu(Entry entry, OpenArchive owner, int frameUnderCursor)
+    {
+        if (_currentCanvas is null || entry.Sheet is not { } sheet)
+        {
+            return;
+        }
+        var sel = _currentCanvas.SelectedIndices;
+        var menu = new ContextMenu { Placement = Avalonia.Controls.PlacementMode.Pointer };
+        if (sel.Count >= 2 && frameUnderCursor >= 0 && sel.Contains(frameUnderCursor))
+        {
+            menu.Items.Add(Mi($"Combine {sel.Count} frames", () => CombineFrames(entry, owner)));
+            menu.Items.Add(new Separator());
+        }
+        int target = frameUnderCursor >= 0 ? frameUnderCursor : _currentCanvas.SelectedIndex;
+        if (target >= 0 && target < sheet.Frames.Count)
+        {
+            AddSingleFrameItems(menu.Items, entry, owner, target);
+        }
+        if (menu.Items.Count > 0)
+        {
+            menu.Open(_currentCanvas);
+        }
+    }
+
+    // --- history (undo / redo) -------------------------------------------------------
+
+    // A restorable snapshot of an entry's editable state. Raw is shared by reference (it is only
+    // ever REPLACED wholesale, never mutated in place), so frame-only edits cost no pixel copy; the
+    // frame list is deep-copied because it is mutated in place.
+    private sealed class EntrySnapshot
+    {
+        public EntryType Type;
+        public byte[] Raw = System.Array.Empty<byte>();
+        public ushort SheetW, SheetH, SheetLogicalW, SheetLogicalH;
+        public List<Frame>? Frames;
+        public ImageMeta? Image;
+    }
+
+    private sealed class EntryHistory
+    {
+        public readonly List<EntrySnapshot> Undo = new();
+        public readonly List<EntrySnapshot> Redo = new();
+        public readonly System.Diagnostics.Stopwatch Since = System.Diagnostics.Stopwatch.StartNew();
+        public bool CoalesceArmed;
+    }
+
+    private static ImageMeta? CloneImageMeta(ImageMeta? im) => im is null
+        ? null
+        : new ImageMeta { Width = im.Width, Height = im.Height, LogicalW = im.LogicalW, LogicalH = im.LogicalH };
+
+    private static EntrySnapshot Snapshot(Entry e) => new()
+    {
+        Type = e.Type,
+        Raw = e.Raw,
+        SheetW = e.Sheet?.SheetW ?? 0,
+        SheetH = e.Sheet?.SheetH ?? 0,
+        SheetLogicalW = e.Sheet?.LogicalW ?? 0,
+        SheetLogicalH = e.Sheet?.LogicalH ?? 0,
+        Frames = e.Sheet is { } s ? new List<Frame>(s.Frames) : null,
+        Image = CloneImageMeta(e.Image),
+    };
+
+    // Records the current state of `e` for undo. `coalesce` groups a burst of rapid edits (stepper
+    // spins, a drag) into one step by skipping the push when the previous one was moments ago.
+    private void PushUndoFor(Entry e, bool coalesce)
+    {
+        if (!_history.TryGetValue(e, out var hist))
+        {
+            hist = new EntryHistory();
+            _history[e] = hist;
+        }
+        if (coalesce && hist.CoalesceArmed && hist.Since.Elapsed.TotalMilliseconds < 600)
+        {
+            hist.Since.Restart();
+            return;
+        }
+        hist.Undo.Add(Snapshot(e));
+        if (hist.Undo.Count > UndoDepth)
+        {
+            hist.Undo.RemoveAt(0);
+        }
+        hist.Redo.Clear();
+        hist.Since.Restart();
+        hist.CoalesceArmed = coalesce;
+    }
+
+    private (bool Ok, string Msg) DoUndo() => Step(h => h.Undo, h => h.Redo, "Undo");
+
+    private (bool Ok, string Msg) DoRedo() => Step(h => h.Redo, h => h.Undo, "Redo");
+
+    // One undo/redo step: record the current state onto the opposite stack, pop the top snapshot off
+    // `from`, and restore it into the current entry. `verb` names the direction ("Undo" / "Redo").
+    private (bool Ok, string Msg) Step(
+        Func<EntryHistory, List<EntrySnapshot>> from, Func<EntryHistory, List<EntrySnapshot>> to, string verb)
+    {
+        if (_currentEntry is not { } e || _activeOwner is not { } owner ||
+            !_history.TryGetValue(e, out var hist) || from(hist).Count == 0)
+        {
+            return (false, $"Nothing to {verb.ToLowerInvariant()}.");
+        }
+        var stack = from(hist);
+        to(hist).Add(Snapshot(e));
+        var snap = stack[^1];
+        stack.RemoveAt(stack.Count - 1);
+        hist.CoalesceArmed = false;
+        ApplyRestore(e, owner, snap);
+        return (true, $"{verb}  ({stack.Count} more)");
+    }
+
+    // Restores a snapshot into the entry. Frame-only changes are applied in place (preserving the
+    // live canvas' zoom/selection); a type or pixel change rebuilds the viewer.
+    private void ApplyRestore(Entry e, OpenArchive owner, EntrySnapshot snap)
+    {
+        bool pixelsChanged = !ReferenceEquals(e.Raw, snap.Raw);
+        bool typeChanged = e.Type != snap.Type;
+
+        e.Type = snap.Type;
+        e.Raw = snap.Raw;
+        e.Image = CloneImageMeta(snap.Image);
+        if (snap.Frames is not null)
+        {
+            e.Sheet ??= new SpritesheetMeta();
+            e.Sheet.SheetW = snap.SheetW;
+            e.Sheet.SheetH = snap.SheetH;
+            e.Sheet.LogicalW = snap.SheetLogicalW;
+            e.Sheet.LogicalH = snap.SheetLogicalH;
+            e.Sheet.Frames.Clear();
+            e.Sheet.Frames.AddRange(snap.Frames); // in place: keeps the list the canvas/editor hold
+        }
+        else
+        {
+            e.Sheet = null;
+        }
+        e.ContentHash = Hba.Core.Hashing.HashContent(e.Raw);
+
+        RefreshRoot(owner);
+        if (ReferenceEquals(_currentEntry, e))
+        {
+            if (typeChanged || pixelsChanged || e.Sheet is null)
+            {
+                ShowEntry(e, owner); // structural (promotion / arrange / image) -> rebuild viewer
+            }
+            else if (e.Sheet is { } sheet)
+            {
+                if (_currentCanvas is not null)
+                {
+                    _currentCanvas.UpdateFrames(sheet.Frames);
+                    _currentCanvas.SelectedIndex = sheet.Frames.Count > 0 ? Math.Min(Math.Max(0, _currentCanvas.SelectedIndex), sheet.Frames.Count - 1) : -1;
+                }
+                _currentFrameEditor?.SelectFrame(_currentCanvas?.SelectedIndex ?? -1);
+            }
+        }
+        UpdateDirty(owner);
+        UpdateStatus();
+    }
+
+    // --- global key + view toggles ---------------------------------------------------
+
+    private void OnGlobalKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+        {
+            switch (e.Key)
+            {
+                case Key.S: SaveActive(); e.Handled = true; break;
+                case Key.Z: StatusText.Text = DoUndo().Msg; e.Handled = true; break;
+                case Key.Y: StatusText.Text = DoRedo().Msg; e.Handled = true; break;
+            }
+        }
+        if (e.Key is Key.LeftCtrl or Key.RightCtrl) _ctrlDown = true;
+        if (e.Key is Key.LeftShift or Key.RightShift) _shiftDown = true;
+        _currentCanvas?.SetActiveModifiers(_ctrlDown, _shiftDown);
+    }
+
+    private void OnGlobalKeyUp(object? sender, KeyEventArgs e)
+    {
+        if (e.Key is Key.LeftCtrl or Key.RightCtrl) _ctrlDown = false;
+        if (e.Key is Key.LeftShift or Key.RightShift) _shiftDown = false;
+        _currentCanvas?.SetActiveModifiers(_ctrlDown, _shiftDown);
+    }
+
+    private void OnToggleCrosshair(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        _settings.ShowCrosshair = !_settings.ShowCrosshair;
+        _settings.Save();
+        UpdateCrosshairHeader();
+        _currentCanvas?.SetCrosshair(_settings.ShowCrosshair);
+        StatusText.Text = _settings.ShowCrosshair ? "Crosshair on" : "Crosshair off";
+    }
+
+    private void UpdateCrosshairHeader()
+    {
+        if (CrosshairItem is not null)
+        {
+            CrosshairItem.Header = _settings.ShowCrosshair ? "✓ Crosshair" : "Crosshair";
+        }
+    }
+
     private void Reveal(TreeNode node)
     {
         if (node.Owner is null)
@@ -1816,6 +2917,10 @@ public partial class MainWindow : Window
 
     private void RemoveArchive(OpenArchive owner)
     {
+        foreach (var e in owner.Archive.EntriesUnsorted())
+        {
+            _history.Remove(e); // drop undo stacks for the closing archive's entries
+        }
         int idx = _open.IndexOf(owner);
         if (idx >= 0)
         {

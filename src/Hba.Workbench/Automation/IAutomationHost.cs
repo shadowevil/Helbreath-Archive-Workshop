@@ -21,9 +21,11 @@ public interface IAutomationHost
     Task<ActionResult> CloseArchiveAsync(string path);
     Task<ActionResult> SelectEntryAsync(string path);
     Task<ActionResult> SelectFrameAsync(int index);
+    Task<IReadOnlyList<int>?> GetSelectionAsync();
+    Task<ActionResult> SelectFramesAsync(int[] indices);
     Task<ActionResult> SetThemeAsync(string mode);
     Task<ActionResult> SetBackdropAsync(string mode);
-    Task<ActionResult> ViewAnimationAsync(string? backdrop, int? speedMs, bool? play, bool? guides);
+    Task<ActionResult> ViewAnimationAsync(string? backdrop, int? speedMs, bool? play, bool? guides, bool? onion);
     Task<ActionResult> AnimationControlAsync(string action, int? speedMs, int? frame);
 
     // Full mode: mutate archive content in memory (marks the archive dirty) or save it to disk.
@@ -31,6 +33,18 @@ public interface IAutomationHost
     Task<ActionResult> UpdateFrameAsync(int index, int? x, int? y, int? w, int? h, int? pivotX, int? pivotY);
     Task<ActionResult> RemoveFrameAsync(int index);
     Task<ActionResult> CenterPivotAsync(int? index);
+    Task<ActionResult> CenterAllPivotsAsync(string? path);
+    Task<ActionResult> AutoRectangleAsync(string? path);
+    Task<ActionResult> CombineFramesAsync(int[] indices, string? path);
+    Task<ActionResult> MoveFrameAsync(int index, int to, string? path);
+    Task<ActionResult> ExtractFrameAsync(int index, string destFile, string? format, string? path);
+    Task<ActionResult> ReplaceFrameAsync(int index, string sourceFile, string? path);
+    Task<ActionResult> ExportFramesJsonAsync(string destFile, string? path);
+    Task<ActionResult> ImportFramesJsonAsync(string sourceFile, string? path);
+    Task<ActionResult> DeleteAllFramesAsync(string? path);
+    Task<ActionResult> ArrangeFramesAsync(bool tight, int? columns, int? spacing, int? margin, int? maxWidth, int? maxHeight, string? path);
+    Task<ActionResult> UndoAsync();
+    Task<ActionResult> RedoAsync();
     Task<ActionResult> SetEntryTextAsync(string path, string text);
     Task<ActionResult> AddFileAsync(string entryPath, string sourceFilePath, string? archivePath);
     Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath);

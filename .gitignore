@@ -5,3 +5,7 @@ obj/
 # Visual Studio
 .vs/
 *.user
+
+# Local MCP registration: holds this install's per-machine loopback bearer token
+# (regenerated next to the exe). Each user creates their own; never commit the token.
+.mcp.json

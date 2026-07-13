@@ -257,6 +257,20 @@ public sealed class IntegrationController : IDisposable
             }));
 
         _registry.Register(new ToolDef(
+            "get_selection",
+            "Return the frame indices currently selected on the spritesheet canvas (the multi-selection built via Ctrl+click or select_frames). Empty array when nothing is selected or no sheet is on screen.",
+            EmptySchema,
+            IntegrationMode.Observe,
+            async _ => ToolResult.Json(await _host.GetSelectionAsync() ?? (IReadOnlyList<int>)System.Array.Empty<int>())));
+
+        _registry.Register(new ToolDef(
+            "select_frames",
+            "Set the spritesheet canvas' multi-selection to the given frame indices - the programmatic equivalent of Ctrl+clicking each frame. The last index becomes the primary loaded into the frame editor. Pair with combine_frames (which combines the current selection when called with no indices).",
+            new { type = "object", properties = new { indices = new { type = "array", items = new { type = "integer" }, description = "Frame indices to select." } }, required = new[] { "indices" } },
+            IntegrationMode.Observe,
+            async a => AsResult(await _host.SelectFramesAsync(IntArray(a, "indices")))));
+
+        _registry.Register(new ToolDef(
             "set_theme",
             "Set the application theme: System, Light, or Dark.",
             new { type = "object", properties = new { mode = new { type = "string", @enum = new[] { "System", "Light", "Dark" } } }, required = new[] { "mode" } },
@@ -280,7 +294,7 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "view_animation",
-            "Open the non-blocking animation preview for the spritesheet currently on screen (requires a sheet with frames and pixel data). Optional: backdrop (Dark/Light/Grey), speedMs (frame duration), play (start/pause), guides (show the measurement overlay: a sprite-pixel grid + a crosshair through the pivot anchor - the impact column and ground line - for pixel-perfect alignment checks).",
+            "Open the non-blocking animation preview for the spritesheet currently on screen (requires a sheet with frames and pixel data). Optional: backdrop (Dark/Light/Grey), speedMs (frame duration), play (start/pause), guides (show the measurement overlay: a sprite-pixel grid + a crosshair through the pivot anchor - the impact column and ground line - for pixel-perfect alignment checks), onion (onion-skin the previous frame faintly under the current one, so motion + pivot drift are visible).",
             new
             {
                 type = "object",
@@ -290,20 +304,21 @@ public sealed class IntegrationController : IDisposable
                     speedMs = new { type = "integer", description = "Frame duration in milliseconds (5-60000)." },
                     play = new { type = "boolean", description = "Start playing (true) or open paused (false)." },
                     guides = new { type = "boolean", description = "Show the measurement overlay (pixel grid + anchor crosshair)." },
+                    onion = new { type = "boolean", description = "Onion-skin the previous frame faintly under the current one." },
                 },
             },
             IntegrationMode.Observe,
-            async a => AsResult(await _host.ViewAnimationAsync(Str(a, "backdrop"), Int(a, "speedMs"), Bool(a, "play"), Bool(a, "guides")))));
+            async a => AsResult(await _host.ViewAnimationAsync(Str(a, "backdrop"), Int(a, "speedMs"), Bool(a, "play"), Bool(a, "guides"), Bool(a, "onion")))));
 
         _registry.Register(new ToolDef(
             "animation_control",
-            "Control the open animation preview window and step through frames manually. action = play, pause, close, next, prev, first, last, goto, guides_on, or guides_off. 'goto' needs a 'frame' index (0-based). Stepping (next/prev/first/last/goto) pauses playback so you can inspect a single frame; the reply reports the current frame. guides_on/guides_off toggle the measurement overlay (pixel grid + anchor crosshair). Optional speedMs updates the frame duration.",
+            "Control the open animation preview window and step through frames manually. action = play, pause, close, next, prev, first, last, goto, guides_on, guides_off, onion_on, or onion_off. 'goto' needs a 'frame' index (0-based). Stepping (next/prev/first/last/goto) pauses playback so you can inspect a single frame; the reply reports the current frame. guides_on/guides_off toggle the measurement overlay (pixel grid + anchor crosshair); onion_on/onion_off toggle the previous-frame onion-skin underlay. Optional speedMs updates the frame duration.",
             new
             {
                 type = "object",
                 properties = new
                 {
-                    action = new { type = "string", @enum = new[] { "play", "pause", "close", "next", "prev", "first", "last", "goto", "guides_on", "guides_off" } },
+                    action = new { type = "string", @enum = new[] { "play", "pause", "close", "next", "prev", "first", "last", "goto", "guides_on", "guides_off", "onion_on", "onion_off" } },
                     frame = new { type = "integer", description = "Target frame index for 'goto' (0-based)." },
                     speedMs = new { type = "integer", description = "Frame duration in milliseconds (5-60000)." },
                 },
@@ -378,6 +393,155 @@ public sealed class IntegrationController : IDisposable
             async a => AsResult(await _host.CenterPivotAsync(Int(a, "index")))));
 
         _registry.Register(new ToolDef(
+            "center_all_pivots",
+            "Snap EVERY frame's pivot to its frame centre on a spritesheet (a batch of center_pivot, same -W/2,-H/2 convention). 'path' selects the sheet by full archive path; omit to use the entry on screen. Marks the archive dirty (call save_archive to persist).",
+            new { type = "object", properties = new { path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } } },
+            IntegrationMode.Full,
+            async a => AsResult(await _host.CenterAllPivotsAsync(Str(a, "path")))));
+
+        _registry.Register(new ToolDef(
+            "auto_rectangle",
+            "Auto-detect frame rectangles from an image's pixels: every group of touching (8-connected) non-transparent pixels (alpha > 0) becomes a tight rectangle, then any rectangles whose areas overlap are merged into one enclosing rectangle. Frames are returned in reading order (top-to-bottom, then left-to-right) with pivot (0,0). 'path' selects the entry by full archive path; omit for the one on screen. A plain image entry is promoted to a spritesheet so the detected frames have a home (its pixels are unchanged); an existing spritesheet's frames are replaced. Marks the archive dirty (call save_archive to persist).",
+            new { type = "object", properties = new { path = new { type = "string", description = "Image or spritesheet entry path; omit for the current entry." } } },
+            IntegrationMode.Full,
+            async a => AsResult(await _host.AutoRectangleAsync(Str(a, "path")))));
+
+        _registry.Register(new ToolDef(
+            "combine_frames",
+            "Combine two or more frames of a spritesheet into one frame = their bounding-box union (the merged frame's pivot resets to 0,0). 'indices' lists the frames to merge; omit it to combine the canvas' current multi-selection (from select_frames / Ctrl+click). 'path' selects the sheet (omit for the entry on screen). Marks the archive dirty.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    indices = new { type = "array", items = new { type = "integer" }, description = "Frame indices to combine (2+); omit to use the current selection." },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." },
+                },
+            },
+            IntegrationMode.Full,
+            async a => AsResult(await _host.CombineFramesAsync(IntArray(a, "indices"), Str(a, "path")))));
+
+        _registry.Register(new ToolDef(
+            "move_frame",
+            "Reorder a frame within its spritesheet: move the frame at 'index' to position 'to' (both 0-based). Move up = to index-1, move down = to index+1, or jump to any absolute position (handy with many frames). 'path' selects the sheet; omit for the entry on screen. Marks the archive dirty.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    index = new { type = "integer", description = "Current 0-based index of the frame to move." },
+                    to = new { type = "integer", description = "Target 0-based index." },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." },
+                },
+                required = new[] { "index", "to" },
+            },
+            IntegrationMode.Full,
+            async a =>
+            {
+                int? i = Int(a, "index"); int? t = Int(a, "to");
+                return i is null || t is null ? ToolResult.Err("'index' and 'to' are required.") : AsResult(await _host.MoveFrameAsync(i.Value, t.Value, Str(a, "path")));
+            }));
+
+        _registry.Register(new ToolDef(
+            "extract_frame",
+            "Extract a single frame's pixels to an image file on disk (cropped from the sheet). 'index' is the frame; 'destFile' the output path (encoding from its extension, or 'format' png/webp). 'path' selects the sheet; omit for the entry on screen.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    index = new { type = "integer", description = "Zero-based frame index." },
+                    destFile = new { type = "string", description = "Absolute output file path." },
+                    format = new { type = "string", @enum = new[] { "png", "webp" } },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." },
+                },
+                required = new[] { "index", "destFile" },
+            },
+            IntegrationMode.Full,
+            async a =>
+            {
+                int? i = Int(a, "index"); string? df = Str(a, "destFile");
+                return i is null || df is null ? ToolResult.Err("'index' and 'destFile' are required.") : AsResult(await _host.ExtractFrameAsync(i.Value, df, Str(a, "format"), Str(a, "path")));
+            }));
+
+        _registry.Register(new ToolDef(
+            "replace_frame",
+            "Replace a single frame's pixels from an image file on disk. The image MUST match the frame's exact width and height, or it is rejected (the frame table is unchanged - only those pixels). 'index' selects the frame, 'sourceFilePath' the image. 'path' selects the sheet; omit for the entry on screen. Marks the archive dirty.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    index = new { type = "integer", description = "Zero-based frame index." },
+                    sourceFilePath = new { type = "string", description = "Absolute path of the replacement image (must equal the frame's WxH)." },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." },
+                },
+                required = new[] { "index", "sourceFilePath" },
+            },
+            IntegrationMode.Full,
+            async a =>
+            {
+                int? i = Int(a, "index"); string? sp = Str(a, "sourceFilePath");
+                return i is null || sp is null ? ToolResult.Err("'index' and 'sourceFilePath' are required.") : AsResult(await _host.ReplaceFrameAsync(i.Value, sp, Str(a, "path")));
+            }));
+
+        _registry.Register(new ToolDef(
+            "export_frames_json",
+            "Write a spritesheet's frame table (sheet dimensions plus every frame's x/y/w/h/pivotX/pivotY) to a JSON file on disk. 'path' selects the sheet; omit for the entry on screen. (To read the frames inline instead, use get_frames.)",
+            new { type = "object", properties = new { destFile = new { type = "string", description = "Absolute output .json path." }, path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } }, required = new[] { "destFile" } },
+            IntegrationMode.Full,
+            async a => { string? df = Str(a, "destFile"); return df is null ? ToolResult.Err("'destFile' is required.") : AsResult(await _host.ExportFramesJsonAsync(df, Str(a, "path"))); }));
+
+        _registry.Register(new ToolDef(
+            "import_frames_json",
+            "Replace an entry's entire frame table from a JSON file (accepts {\"frames\":[...]} or a bare array of {x,y,w,h,pivotX,pivotY}) - handy for bulk-editing frames externally. Works on any image or spritesheet with viewable pixels; a plain image is promoted to a spritesheet so the imported frames have a home (undoable). 'path' selects the entry; omit for the one on screen. Marks the archive dirty.",
+            new { type = "object", properties = new { sourceFilePath = new { type = "string", description = "Absolute path of the frame-data .json." }, path = new { type = "string", description = "Image or spritesheet entry path; omit for the current entry." } }, required = new[] { "sourceFilePath" } },
+            IntegrationMode.Full,
+            async a => { string? sp = Str(a, "sourceFilePath"); return sp is null ? ToolResult.Err("'sourceFilePath' is required.") : AsResult(await _host.ImportFramesJsonAsync(sp, Str(a, "path"))); }));
+
+        _registry.Register(new ToolDef(
+            "delete_all_frames",
+            "Remove every frame rectangle from a spritesheet (the pixels are kept). 'path' selects the sheet; omit for the entry on screen. Marks the archive dirty.",
+            new { type = "object", properties = new { path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } } },
+            IntegrationMode.Full,
+            async a => AsResult(await _host.DeleteAllFramesAsync(Str(a, "path")))));
+
+        _registry.Register(new ToolDef(
+            "arrange_frames",
+            "Compact a spritesheet: crop away everything outside the frames and repack the frame contents. 'tight' (default true) shelf-packs, wrapping at maxWidth; tight=false lays out a grid of 'columns' where each column's width and row's height is driven by the largest frame in it. Optional spacing, margin, maxWidth, maxHeight. 'path' selects the sheet; omit for the entry on screen. Replaces the pixels + frame table; marks the archive dirty.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    tight = new { type = "boolean", description = "Shelf-pack (true, default) vs grid (false)." },
+                    columns = new { type = "integer", description = "Columns for grid mode (tight=false)." },
+                    spacing = new { type = "integer", description = "Pixels between frames." },
+                    margin = new { type = "integer", description = "Border pixels around the sheet." },
+                    maxWidth = new { type = "integer", description = "Wrap width for tight mode." },
+                    maxHeight = new { type = "integer", description = "Height cap (advisory)." },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." },
+                },
+            },
+            IntegrationMode.Full,
+            async a => AsResult(await _host.ArrangeFramesAsync(
+                Bool(a, "tight") ?? true, Int(a, "columns"), Int(a, "spacing"), Int(a, "margin"), Int(a, "maxWidth"), Int(a, "maxHeight"), Str(a, "path")))));
+
+        _registry.Register(new ToolDef(
+            "undo",
+            "Undo the last edit to the spritesheet/image currently on screen (frames, pivots, auto-rectangle, combine, arrange, delete-all, image->sheet promotion). Per-entry history.",
+            EmptySchema,
+            IntegrationMode.Full,
+            async _ => AsResult(await _host.UndoAsync())));
+
+        _registry.Register(new ToolDef(
+            "redo",
+            "Redo the last undone edit to the entry currently on screen.",
+            EmptySchema,
+            IntegrationMode.Full,
+            async _ => AsResult(await _host.RedoAsync())));
+
+        _registry.Register(new ToolDef(
             "set_entry_text",
             "Replace the text content of a data/json entry (by full path). Marks the archive dirty.",
             new { type = "object", properties = new { path = new { type = "string" }, text = new { type = "string" } }, required = new[] { "path", "text" } },
@@ -390,7 +554,7 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "add_file",
-            "Add a file from disk into an archive at entryPath (reads sourceFilePath). 'archive' picks which open archive; omit for the active one. Overwrites an existing entry at that path.",
+            "Add a file from disk into an archive at entryPath (reads sourceFilePath). Known image files (png/webp/bmp/jpg/gif) are decoded to a straight-alpha RGBA Image entry so they render and can be sliced with auto_rectangle; other files are stored as raw Data. 'archive' picks which open archive; omit for the active one. Overwrites an existing entry at that path.",
             new
             {
                 type = "object",
@@ -492,6 +656,23 @@ public sealed class IntegrationController : IDisposable
     private static int? Int(JsonElement a, string name) =>
         a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i)
             ? i : null;
+
+    private static int[] IntArray(JsonElement a, string name)
+    {
+        if (a.ValueKind != JsonValueKind.Object || !a.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Array)
+        {
+            return Array.Empty<int>();
+        }
+        var list = new List<int>();
+        foreach (var el in v.EnumerateArray())
+        {
+            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int i))
+            {
+                list.Add(i);
+            }
+        }
+        return list.ToArray();
+    }
 
     private static bool? Bool(JsonElement a, string name) =>
         a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)

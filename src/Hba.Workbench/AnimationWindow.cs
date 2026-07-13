@@ -25,10 +25,11 @@ public sealed class AnimationWindow : Window
     private readonly DispatcherTimer _timer;
     private readonly IntStepper _ms;
     private readonly CheckBox _guidesBox;
+    private readonly CheckBox _onionBox;
     private int _index;
     private bool _playing;
 
-    public AnimationWindow(Bitmap sheet, List<Frame> frames, string name, int backdrop)
+    public AnimationWindow(Bitmap sheet, byte[] rawRgba, List<Frame> frames, string name, int backdrop)
     {
         _frames = frames;
 
@@ -40,7 +41,7 @@ public sealed class AnimationWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         this[!BackgroundProperty] = new DynamicResourceExtension("HbaEditorBrush");
 
-        _canvas = new AnimationCanvas(sheet, frames);
+        _canvas = new AnimationCanvas(sheet, rawRgba, frames);
         _canvas.SetBackdrop(backdrop);
 
         // --- controls bar (mirrors the sprite viewer's language) -------------------------
@@ -77,12 +78,19 @@ public sealed class AnimationWindow : Window
         _guidesBox[!ForegroundProperty] = new DynamicResourceExtension("HbaTextBrush");
         _guidesBox.IsCheckedChanged += (_, _) => _canvas.SetGuides(_guidesBox.IsChecked == true);
 
+        // Onion skin: a faint ghost of the previous frame underneath the current one, so motion reads
+        // at a glance and pivot drift is easy to spot.
+        _onionBox = new CheckBox { Content = "Onion skin", IsChecked = false, FontSize = 12 };
+        _onionBox[!ForegroundProperty] = new DynamicResourceExtension("HbaTextBrush");
+        _onionBox.IsCheckedChanged += (_, _) => _canvas.SetOnion(_onionBox.IsChecked == true);
+        ToolTip.SetTip(_onionBox, "Show the previous frame faintly underneath");
+
         // Frame duration in milliseconds - the same stepper widget the sprite rects use.
         _ms = new IntStepper(5, 60000) { Value = 100 };
         _ms.ValueChanged += () => _timer!.Interval = TimeSpan.FromMilliseconds(Math.Max(1, _ms.Value));
 
         var controls = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var control in new Control[] { transport, LabeledInline("Backdrop", backdropBox), alignPivot, _guidesBox, LabeledInline("Speed (ms)", _ms) })
+        foreach (var control in new Control[] { transport, LabeledInline("Backdrop", backdropBox), alignPivot, _guidesBox, _onionBox, LabeledInline("Speed (ms)", _ms) })
         {
             control.Margin = new Thickness(0, 4, 24, 4); // generous gap between control groups (and rows, if they wrap)
             control.VerticalAlignment = VerticalAlignment.Center;
@@ -147,11 +155,27 @@ public sealed class AnimationWindow : Window
         if (_frames.Count == 0)
         {
             _counter.Text = "no frames";
+            _canvas.CurrentIndex = 0; // repaint to the empty state
             return;
         }
         _index = ((index % _frames.Count) + _frames.Count) % _frames.Count;
         _canvas.CurrentIndex = _index;
         _counter.Text = $"frame  {_index + 1}  /  {_frames.Count}";
+    }
+
+    // Re-render after a live frame-data edit (a pivot / position / size changed, or frames were added
+    // or removed in the editor). The frame list is shared by reference, so its data is already current
+    // - this just re-clamps the index, updates the play button + counter, and repaints, so the change
+    // shows immediately whether the animation is playing or paused. Pixels aren't re-read (a pivot edit
+    // doesn't touch them).
+    public void RefreshFrames()
+    {
+        _playPause.IsEnabled = _frames.Count > 1;
+        if (_playing && _frames.Count <= 1)
+        {
+            SetPlaying(false); // an edit dropped it below what can animate
+        }
+        ShowFrame(_index);
     }
 
     private void TogglePlay() => SetPlaying(!_playing);
@@ -188,6 +212,9 @@ public sealed class AnimationWindow : Window
     // Toggles the measurement overlay via the checkbox (which drives the canvas), so the UI stays in
     // sync when the guides are switched on from the MCP automation tool.
     public void SetGuides(bool on) => _guidesBox.IsChecked = on;
+
+    // Toggles the previous-frame onion-skin underlay via its checkbox (same UI-in-sync reason).
+    public void SetOnion(bool on) => _onionBox.IsChecked = on;
 
     public void SetPlaying(bool play)
     {
@@ -253,11 +280,15 @@ public sealed class AnimationWindow : Window
 internal sealed class AnimationCanvas : Control
 {
     private readonly Bitmap _sheet;
+    private readonly byte[] _raw;      // straight-alpha RGBA of the sheet, for building the tinted onion copy
+    private Bitmap? _onionSheet;       // fuchsia-tinted copy of the sheet, built lazily when onion is first shown
     private readonly IReadOnlyList<Frame> _frames;
     private int _index;
     private int _backdrop; // 0 Dark, 1 Light, 2 Grey
     private bool _alignPivot = true;
     private bool _showGuides;
+    private bool _showOnion;
+    private const double OnionOpacity = 0.45; // ghost strength for the previous-frame underlay
 
     // Backdrop palette mirrors SpriteCanvas so the two viewers feel identical.
     private static readonly IBrush[] WorkspaceSolid =
@@ -284,14 +315,43 @@ internal sealed class AnimationCanvas : Control
     private static readonly IPen GuideGridPen = new Pen(new SolidColorBrush(Color.FromArgb(34, 130, 200, 255)), 1);
     private static readonly IPen GuideAxisPen = new Pen(new SolidColorBrush(Color.FromArgb(220, 232, 106, 90)), 1);
 
-    public AnimationCanvas(Bitmap sheet, IReadOnlyList<Frame> frames)
+    public AnimationCanvas(Bitmap sheet, byte[] rawRgba, IReadOnlyList<Frame> frames)
     {
         _sheet = sheet;
+        _raw = rawRgba;
         _frames = frames;
         ClipToBounds = true;
         RenderOptions.SetBitmapInterpolationMode(this, BitmapInterpolationMode.None);
         // Re-fit (and re-centre) whenever the window is resized.
         this.GetObservable(BoundsProperty).Subscribe(new AnonymousObserver(() => InvalidateVisual()));
+    }
+
+    // A fuchsia-tinted copy of the sheet, so the onion-skin ghost reads as clearly NOT the live frame.
+    // Built once, lazily, the first time onion skin is shown. Each pixel's colour is blended most of the
+    // way to fuchsia (255,0,255) while keeping its original alpha, so the previous frame's silhouette
+    // shows in bright pink. Falls back to the untinted sheet if the build fails.
+    private Bitmap OnionSheet()
+    {
+        if (_onionSheet is not null)
+        {
+            return _onionSheet;
+        }
+        int w = _sheet.PixelSize.Width, h = _sheet.PixelSize.Height;
+        if (_raw.Length < w * h * 4)
+        {
+            return _onionSheet = _sheet;
+        }
+        var t = new byte[w * h * 4];
+        for (int i = 0; i < w * h; i++)
+        {
+            int p = i * 4;
+            t[p + 0] = (byte)(_raw[p + 0] * 0.3 + 255 * 0.7); // R -> toward 255
+            t[p + 1] = (byte)(_raw[p + 1] * 0.3);             // G -> toward 0
+            t[p + 2] = (byte)(_raw[p + 2] * 0.3 + 255 * 0.7); // B -> toward 255
+            t[p + 3] = _raw[p + 3];                           // keep the original alpha (the silhouette)
+        }
+        try { return _onionSheet = BitmapUtil.FromRgbaImmutable(t, w, h); }
+        catch { return _onionSheet = _sheet; }
     }
 
     public int CurrentIndex
@@ -314,6 +374,12 @@ internal sealed class AnimationCanvas : Control
     public void SetGuides(bool on)
     {
         _showGuides = on;
+        InvalidateVisual();
+    }
+
+    public void SetOnion(bool on)
+    {
+        _showOnion = on;
         InvalidateVisual();
     }
 
@@ -414,31 +480,58 @@ internal sealed class AnimationCanvas : Control
         }
 
         int idx = ((_index % _frames.Count) + _frames.Count) % _frames.Count;
-        var frame = _frames[idx];
-        if (frame.W != 0 && frame.H != 0)
+        // Onion skin: a faint ghost of the previous frame underneath, so motion (and any pivot drift)
+        // reads at a glance. Drawn first, so the current frame sits on top at full opacity.
+        if (_showOnion && _frames.Count > 1)
         {
-            // Clamp the source rect to the sheet so a stray oversized frame can't throw.
-            double sx = Math.Clamp(frame.X, 0, _sheet.PixelSize.Width);
-            double sy = Math.Clamp(frame.Y, 0, _sheet.PixelSize.Height);
-            double sw = Math.Clamp(frame.W, 0, _sheet.PixelSize.Width - sx);
-            double sh = Math.Clamp(frame.H, 0, _sheet.PixelSize.Height - sy);
-            if (sw > 0 && sh > 0)
-            {
-                var src = new Rect(sx, sy, sw, sh);
-                var place = FramePlacement(frame, boxW, boxH, anchorX, anchorY);
-                // Integer zoom + integer origin + integer pivot => an integer destination, so every
-                // frame shares one pixel grid (no sub-pixel jitter). Centred mode can land on a half
-                // pixel, so round.
-                double px = integral ? Math.Round(place.X) : place.X;
-                double py = integral ? Math.Round(place.Y) : place.Y;
-                var dst = new Rect(originX + px * scale, originY + py * scale, sw * scale, sh * scale);
-                context.DrawImage(_sheet, src, dst);
-            }
+            int prev = (idx - 1 + _frames.Count) % _frames.Count;
+            DrawFrame(context, OnionSheet(), _frames[prev], boxW, boxH, anchorX, anchorY, originX, originY, scale, integral, OnionOpacity);
         }
+        DrawFrame(context, _sheet, _frames[idx], boxW, boxH, anchorX, anchorY, originX, originY, scale, integral, 1.0);
 
         if (_showGuides)
         {
             DrawGuides(context, originX, originY, drawW, drawH, scale, boxW, boxH, anchorX, anchorY, integral);
+        }
+    }
+
+    // Draws one frame's pixels from `image` at its placement inside the content box, at the given
+    // opacity (< 1 for the onion-skin ghost, which passes the fuchsia-tinted sheet). Uses the exact same
+    // integer-grid placement as the live frame, so the ghost and the current frame line up on the same
+    // pixels.
+    private void DrawFrame(DrawingContext context, Bitmap image, Frame frame, double boxW, double boxH, double anchorX, double anchorY,
+        double originX, double originY, double scale, bool integral, double opacity)
+    {
+        if (frame.W == 0 || frame.H == 0)
+        {
+            return;
+        }
+        // Clamp the source rect to the sheet so a stray oversized frame can't throw.
+        double sx = Math.Clamp(frame.X, 0, _sheet.PixelSize.Width);
+        double sy = Math.Clamp(frame.Y, 0, _sheet.PixelSize.Height);
+        double sw = Math.Clamp(frame.W, 0, _sheet.PixelSize.Width - sx);
+        double sh = Math.Clamp(frame.H, 0, _sheet.PixelSize.Height - sy);
+        if (sw <= 0 || sh <= 0)
+        {
+            return;
+        }
+        var src = new Rect(sx, sy, sw, sh);
+        var place = FramePlacement(frame, boxW, boxH, anchorX, anchorY);
+        // Integer zoom + integer origin + integer pivot => an integer destination, so every frame shares
+        // one pixel grid (no sub-pixel jitter). Centred mode can land on a half pixel, so round.
+        double px = integral ? Math.Round(place.X) : place.X;
+        double py = integral ? Math.Round(place.Y) : place.Y;
+        var dst = new Rect(originX + px * scale, originY + py * scale, sw * scale, sh * scale);
+        if (opacity < 1.0)
+        {
+            using (context.PushOpacity(opacity))
+            {
+                context.DrawImage(image, src, dst);
+            }
+        }
+        else
+        {
+            context.DrawImage(image, src, dst);
         }
     }
 

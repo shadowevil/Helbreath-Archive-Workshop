@@ -38,4 +38,8 @@
     <ProjectReference Include="..\..\external\hba-lib\projects\hbatool\Hba.Core\Hba.Core.csproj" />
   </ItemGroup>
 
+  <ItemGroup>
+    <Folder Include="Properties\PublishProfiles\" />
+  </ItemGroup>
+
 </Project>

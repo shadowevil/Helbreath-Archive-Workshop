@@ -51,5 +51,21 @@ public sealed class TreeNode : INotifyPropertyChanged
         }
     }
 
+    // Drag-reorder insertion indicators: a thin line above / below this frame row showing where a
+    // dragged frame would land. Toggled by the tree's drag handlers.
+    private bool _dropAbove, _dropBelow;
+
+    public bool DropAbove
+    {
+        get => _dropAbove;
+        set { if (_dropAbove != value) { _dropAbove = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DropAbove))); } }
+    }
+
+    public bool DropBelow
+    {
+        get => _dropBelow;
+        set { if (_dropBelow != value) { _dropBelow = value; PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DropBelow))); } }
+    }
+
     public event PropertyChangedEventHandler? PropertyChanged;
 }

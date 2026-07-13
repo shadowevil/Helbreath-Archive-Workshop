@@ -168,6 +168,8 @@
           <SolidColorBrush x:Key="HbaMutedBrush" Color="#8C8C92" />
           <SolidColorBrush x:Key="HbaMetalBrush" Color="#C9C6BE" />
           <SolidColorBrush x:Key="HbaAccentBrush" Color="#B8A46A" />
+          <SolidColorBrush x:Key="HbaWarningBrush" Color="#E0A33E" />
+          <SolidColorBrush x:Key="HbaErrorBrush" Color="#F14C4C" />
           <SolidColorBrush x:Key="HbaHoverBrush" Color="#2E2E33" />
           <SolidColorBrush x:Key="HbaActiveBrush" Color="#3A3A40" />
           <SolidColorBrush x:Key="HbaSelectionBrush" Color="#33302A" />
@@ -187,6 +189,8 @@
           <SolidColorBrush x:Key="HbaMutedBrush" Color="#6A6A70" />
           <SolidColorBrush x:Key="HbaMetalBrush" Color="#54524D" />
           <SolidColorBrush x:Key="HbaAccentBrush" Color="#9A7B2E" />
+          <SolidColorBrush x:Key="HbaWarningBrush" Color="#A86A00" />
+          <SolidColorBrush x:Key="HbaErrorBrush" Color="#C42B2B" />
           <SolidColorBrush x:Key="HbaHoverBrush" Color="#E4E4E6" />
           <SolidColorBrush x:Key="HbaActiveBrush" Color="#D6D6D9" />
           <SolidColorBrush x:Key="HbaSelectionBrush" Color="#EFE7CE" />

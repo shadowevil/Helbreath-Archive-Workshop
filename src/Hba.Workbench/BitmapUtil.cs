@@ -12,14 +12,20 @@ public static class BitmapUtil
     // straight-alpha transparency the .hba payload carries; PNG is lossless, WebP is smaller.
     public static readonly string[] ImageFormats = { "png", "webp" };
 
-    // Encodes raw straight-alpha RGBA8 pixels to a transparency-preserving image file. Returns
-    // the encoded bytes; unknown format names fall back to PNG.
-    public static byte[] EncodeRgba(byte[] rgba, int width, int height, string format)
+    // Guards that a straight-alpha RGBA8 buffer is large enough for the given dimensions.
+    private static void ValidateRgba(byte[] rgba, int width, int height)
     {
         if (width <= 0 || height <= 0 || rgba.Length < width * height * 4)
         {
             throw new System.ArgumentException("rgba buffer does not match the given dimensions");
         }
+    }
+
+    // Encodes raw straight-alpha RGBA8 pixels to a transparency-preserving image file. Returns
+    // the encoded bytes; unknown format names fall back to PNG.
+    public static byte[] EncodeRgba(byte[] rgba, int width, int height, string format)
+    {
+        ValidateRgba(rgba, width, height);
 
         var info = new SKImageInfo(width, height, SKColorType.Rgba8888, SKAlphaType.Unpremul);
         using var image = SKImage.FromPixelCopy(info, rgba, width * 4);
@@ -35,40 +41,35 @@ public static class BitmapUtil
         return System.Array.IndexOf(ImageFormats, format) >= 0 ? format : "png";
     }
 
-    // Builds an Avalonia bitmap from raw straight-alpha RGBA8 pixels (the .hba image/sheet
-    // payload). Avalonia wants BGRA, so the channels are swizzled straight into the locked
-    // framebuffer in a single pass (no intermediate full-image copy).
-    public static WriteableBitmap FromRgba(byte[] rgba, int width, int height)
+    // Builds an IMMUTABLE Avalonia bitmap from raw straight-alpha RGBA8 pixels (the .hba image/sheet
+    // payload). Avalonia wants BGRA, so the channels are swizzled into a buffer the Bitmap ctor copies.
+    // Immutable is deliberate: a WriteableBitmap is treated as dynamic, so the renderer re-uploads its
+    // GPU texture every frame (crippling for a large sheet - ~6 fps on 8K), whereas an immutable Bitmap
+    // uploads once and stays cached. Use this for every write-once display image. The one extra swizzle
+    // buffer is a build-time cost, not per frame.
+    public static Bitmap FromRgbaImmutable(byte[] rgba, int width, int height)
     {
-        if (width <= 0 || height <= 0 || rgba.Length < width * height * 4)
-        {
-            throw new System.ArgumentException("rgba buffer does not match the given dimensions");
-        }
+        ValidateRgba(rgba, width, height);
 
-        var bitmap = new WriteableBitmap(new PixelSize(width, height), new Vector(96, 96),
-            PixelFormat.Bgra8888, AlphaFormat.Unpremul);
-
-        using var fb = bitmap.Lock();
-        int srcStride = width * 4;
-        unsafe
+        var bgra = new byte[width * height * 4];
+        for (int i = 0; i < width * height; i++)
         {
-            byte* dst = (byte*)fb.Address;
-            for (int y = 0; y < height; y++)
-            {
-                int srcRow = y * srcStride;
-                int dstRow = y * fb.RowBytes;
-                for (int x = 0; x < width; x++)
-                {
-                    int s = srcRow + x * 4;
-                    int d = dstRow + x * 4;
-                    dst[d + 0] = rgba[s + 2]; // B
-                    dst[d + 1] = rgba[s + 1]; // G
-                    dst[d + 2] = rgba[s + 0]; // R
-                    dst[d + 3] = rgba[s + 3]; // A
-                }
-            }
+            int p = i * 4;
+            bgra[p + 0] = rgba[p + 2]; // B
+            bgra[p + 1] = rgba[p + 1]; // G
+            bgra[p + 2] = rgba[p + 0]; // R
+            bgra[p + 3] = rgba[p + 3]; // A
         }
-        return bitmap;
+        var handle = GCHandle.Alloc(bgra, GCHandleType.Pinned);
+        try
+        {
+            return new Bitmap(PixelFormat.Bgra8888, AlphaFormat.Unpremul, handle.AddrOfPinnedObject(),
+                new PixelSize(width, height), new Vector(96, 96), width * 4);
+        }
+        finally
+        {
+            handle.Free();
+        }
     }
 
     // Decodes an encoded image file (png / webp / ...) to straight-alpha RGBA8 pixels plus its

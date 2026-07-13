@@ -132,6 +132,21 @@ public partial class MainWindow : IAutomationHost
         return new ActionResult(true, $"Selected frame {index}.");
     });
 
+    public Task<IReadOnlyList<int>?> GetSelectionAsync() => OnUi<IReadOnlyList<int>?>(() =>
+        _currentCanvas is { } c ? c.SelectedIndices.OrderBy(i => i).ToList() : null);
+
+    public Task<ActionResult> SelectFramesAsync(int[] indices) => OnUi(() =>
+    {
+        if (_currentCanvas is null || _currentEntry is not { Type: EntryType.Spritesheet, Sheet: { } sheet })
+        {
+            return new ActionResult(false, "select a spritesheet entry first.");
+        }
+        var valid = (indices ?? Array.Empty<int>()).Where(i => i >= 0 && i < sheet.Frames.Count).ToArray();
+        _currentCanvas.SetSelection(valid);
+        var now = _currentCanvas.SelectedIndices.OrderBy(i => i).ToList();
+        return new ActionResult(true, $"Selected {now.Count} frame(s): [{string.Join(", ", now)}].");
+    });
+
     public Task<ActionResult> SetThemeAsync(string mode) => OnUi(() =>
     {
         if (mode is not ("System" or "Light" or "Dark"))
@@ -155,7 +170,7 @@ public partial class MainWindow : IAutomationHost
         return new ActionResult(true, $"Backdrop set to {mode}.");
     });
 
-    public Task<ActionResult> ViewAnimationAsync(string? backdrop, int? speedMs, bool? play, bool? guides) => OnUi(() =>
+    public Task<ActionResult> ViewAnimationAsync(string? backdrop, int? speedMs, bool? play, bool? guides, bool? onion) => OnUi(() =>
     {
         int? bd = null;
         if (backdrop is not null)
@@ -183,6 +198,10 @@ public partial class MainWindow : IAutomationHost
         {
             _animationWindow?.SetGuides(g);
         }
+        if (onion is bool o)
+        {
+            _animationWindow?.SetOnion(o);
+        }
         return new ActionResult(true, msg);
     });
 
@@ -203,6 +222,8 @@ public partial class MainWindow : IAutomationHost
             case "last": _animationWindow.GoToFrame(_animationWindow.FrameCount - 1); break;
             case "guides_on": _animationWindow.SetGuides(true); break;
             case "guides_off": _animationWindow.SetGuides(false); break;
+            case "onion_on": _animationWindow.SetOnion(true); break;
+            case "onion_off": _animationWindow.SetOnion(false); break;
             case "goto":
                 if (frame is null)
                 {
@@ -211,7 +232,7 @@ public partial class MainWindow : IAutomationHost
                 _animationWindow.GoToFrame(frame.Value);
                 break;
             default:
-                return new ActionResult(false, $"unknown action '{action}' - use play, pause, next, prev, first, last, goto, guides_on, guides_off, or close.");
+                return new ActionResult(false, $"unknown action '{action}' - use play, pause, next, prev, first, last, goto, guides_on, guides_off, onion_on, onion_off, or close.");
         }
         if (speedMs is int s)
         {
@@ -307,31 +328,133 @@ public partial class MainWindow : IAutomationHost
             : new ActionResult(false, $"frame index {index} out of range.");
     });
 
-    public Task<ActionResult> RemoveFrameAsync(int index) => OnUi(() =>
-    {
-        if (_currentFrameEditor is null)
-        {
-            return new ActionResult(false, "select a spritesheet entry first.");
-        }
-        return _currentFrameEditor.RemoveFrameAt(index)
-            ? new ActionResult(true, $"Removed frame {index}.")
-            : new ActionResult(false, $"frame index {index} out of range.");
-    });
+    // Single-frame remove / center pivot go through the same entry-addressable cores as the tree and
+    // canvas menus (so the tree's frame nodes refresh too), targeting the on-screen sheet.
+    public Task<ActionResult> RemoveFrameAsync(int index) =>
+        WithEntry(null, "a spritesheet", (e, o) => DeleteFrameCore(e, o, index));
 
     public Task<ActionResult> CenterPivotAsync(int? index) => OnUi(() =>
     {
-        if (_currentFrameEditor is null)
+        if (ResolveEntryAndOwner(null) is not { } hit)
         {
-            return new ActionResult(false, "select a spritesheet entry first.");
+            return new ActionResult(false, "no entry on screen - select a spritesheet.");
         }
         int i = index ?? (_currentCanvas?.SelectedIndex ?? -1);
         if (i < 0)
         {
             return new ActionResult(false, "no frame selected - pass an index.");
         }
-        return _currentFrameEditor.CenterPivotAt(i)
-            ? new ActionResult(true, $"Centered pivot of frame {i}.")
-            : new ActionResult(false, $"frame index {i} out of range.");
+        var (ok, msg) = CenterPivotFrameCore(hit.Entry, hit.Owner, i);
+        return new ActionResult(ok, msg);
+    });
+
+    public Task<ActionResult> CenterAllPivotsAsync(string? path) =>
+        WithEntry(path, "a spritesheet", ApplyCenterAllPivots);
+
+    public Task<ActionResult> AutoRectangleAsync(string? path) =>
+        WithEntry(path, "an image entry", ApplyAutoRectangle);
+
+    public Task<ActionResult> CombineFramesAsync(int[] indices, string? path) =>
+        WithEntry(path, "a spritesheet", (e, o) =>
+        {
+            // No indices given -> combine the on-screen canvas' current multi-selection (Ctrl+click),
+            // just like the right-click Combine menu.
+            IReadOnlyList<int> use = indices is { Length: > 0 }
+                ? indices
+                : ReferenceEquals(_currentEntry, e) ? _currentCanvas?.SelectedIndices.ToArray() ?? Array.Empty<int>() : Array.Empty<int>();
+            return CombineFramesByIndices(e, o, use);
+        });
+
+    public Task<ActionResult> MoveFrameAsync(int index, int to, string? path) =>
+        WithEntry(path, "a spritesheet", (e, o) => MoveFrameCore(e, o, index, to));
+
+    public Task<ActionResult> ExtractFrameAsync(int index, string destFile, string? format, string? path) =>
+        WithEntry(path, "a spritesheet", (e, _) => ExtractFrameCore(e, index, destFile, format));
+
+    public Task<ActionResult> ReplaceFrameAsync(int index, string sourceFile, string? path) =>
+        WithEntry(path, "a spritesheet", (e, o) =>
+        {
+            byte[] bytes;
+            try { bytes = System.IO.File.ReadAllBytes(sourceFile); }
+            catch (Exception ex) { return (false, $"could not read source file: {ex.Message}"); }
+            return ReplaceFrameCore(e, o, index, bytes);
+        });
+
+    public Task<ActionResult> ExportFramesJsonAsync(string destFile, string? path) =>
+        WithEntry(path, "a spritesheet", (e, _) =>
+        {
+            if (e.Sheet is not { } sheet)
+            {
+                return (false, "not a spritesheet entry.");
+            }
+            try { System.IO.File.WriteAllText(destFile, FramesToJson(sheet)); }
+            catch (Exception ex) { return (false, $"export failed: {ex.Message}"); }
+            return (true, $"Exported {sheet.Frames.Count} frames to {destFile}.");
+        });
+
+    public Task<ActionResult> ImportFramesJsonAsync(string sourceFile, string? path) =>
+        WithEntry(path, "an image or spritesheet", (e, o) =>
+        {
+            string json;
+            try { json = System.IO.File.ReadAllText(sourceFile); }
+            catch (Exception ex) { return (false, $"could not read source file: {ex.Message}"); }
+            return ImportFramesJsonCore(e, o, json);
+        });
+
+    public Task<ActionResult> DeleteAllFramesAsync(string? path) =>
+        WithEntry(path, "a spritesheet", DeleteAllFramesCore);
+
+    public Task<ActionResult> ArrangeFramesAsync(bool tight, int? columns, int? spacing, int? margin, int? maxWidth, int? maxHeight, string? path) =>
+        WithEntry(path, "a spritesheet", (entry, owner) =>
+        {
+            if (entry is not { Type: EntryType.Spritesheet, Sheet.Frames.Count: > 0 } || !IsExtractableImage(entry, out int w, out int h))
+            {
+                return (false, "arrange needs a spritesheet with frames and viewable pixels.");
+            }
+            int n = entry.Sheet!.Frames.Count;
+            var opts = new ArrangeDialog.ArrangeOptions(
+                tight,
+                columns ?? Math.Min(n, Math.Max(1, (int)Math.Ceiling(Math.Sqrt(n)))),
+                spacing ?? 1,
+                margin ?? 0,
+                maxWidth ?? Math.Clamp(w, 16, 4096),
+                maxHeight ?? 4096);
+            var result = ArrangeDialog.Compute(entry.Raw, w, h, entry.Sheet.Frames, opts);
+            if (result is null)
+            {
+                return (false, "arrange produced an empty sheet.");
+            }
+            return ApplyArrangeResult(entry, owner, result);
+        });
+
+    public Task<ActionResult> UndoAsync() => OnUi(() => { var (ok, msg) = DoUndo(); return new ActionResult(ok, msg); });
+
+    public Task<ActionResult> RedoAsync() => OnUi(() => { var (ok, msg) = DoRedo(); return new ActionResult(ok, msg); });
+
+    // Resolves the (owner, entry) an image tool should act on: the entry at 'path' (searched across
+    // open archives), or the one currently on screen when path is omitted.
+    private (OpenArchive Owner, Entry Entry)? ResolveEntryAndOwner(string? path)
+    {
+        if (path is not null)
+        {
+            return FindEntry(path);
+        }
+        return _currentEntry is { } e && _activeOwner is { } o ? (o, e) : null;
+    }
+
+    // Shared shell for the entry-addressable frame tools: resolve the target (the entry at 'path', or
+    // the one on screen), emit the standard not-found message, run the core op, and wrap its result.
+    // 'noun' names what the tool wants when nothing is on screen.
+    private Task<ActionResult> WithEntry(string? path, string noun, Func<Entry, OpenArchive, (bool Ok, string Msg)> op) => OnUi(() =>
+    {
+        if (ResolveEntryAndOwner(path) is not { } hit)
+        {
+            return new ActionResult(false, path is null
+                ? $"no entry on screen - select {noun} or pass 'path'."
+                : $"no entry found at '{path}'.");
+        }
+        var (ok, msg) = op(hit.Entry, hit.Owner);
+        return new ActionResult(ok, msg);
     });
 
     public Task<ActionResult> SetEntryTextAsync(string path, string text) => OnUi(() =>
@@ -364,13 +487,17 @@ public partial class MainWindow : IAutomationHost
         byte[] bytes;
         try { bytes = System.IO.File.ReadAllBytes(sourceFilePath); }
         catch (Exception ex) { return new ActionResult(false, $"could not read source file: {ex.Message}"); }
-        if (owner.Archive.Contains(entryPath))
+        var entry = MakeEntry(sourceFilePath, bytes);
+        entry.Path = NamePathFor(entryPath, entry.Type); // images stored extension-less
+        if (owner.Archive.Contains(entry.Path))
         {
-            owner.Archive.Remove(entryPath);
+            owner.Archive.Remove(entry.Path);
         }
-        owner.Archive.Add(new Entry { Path = entryPath, Raw = bytes, Type = EntryType.Data });
+        owner.Archive.Add(entry);
         AfterStructuralEdit(owner);
-        return new ActionResult(true, $"Added {entryPath} ({bytes.Length} bytes).");
+        return new ActionResult(true, entry.Type == EntryType.Image
+            ? $"Added {entry.Path} (image {entry.Image!.Width}x{entry.Image.Height})."
+            : $"Added {entry.Path} ({bytes.Length} bytes).");
     });
 
     public Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath) => OnUi(() =>

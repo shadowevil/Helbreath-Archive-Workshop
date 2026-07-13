@@ -13,6 +13,7 @@ public sealed class Settings
     public bool AutoSave { get; set; } // off by default
     public int CompressionLevel { get; set; } = 9; // near-max ratio at a fraction of level 19's time
     public string ExtractImageFormat { get; set; } = "png"; // png | webp (both keep transparency)
+    public bool ShowCrosshair { get; set; } // viewport crosshair overlay, off by default
 
     // Defaults applied to NEWLY created archives. Splitting is off by default; an archive that
     // was opened already-split carries its own state (stored in the .hba), overriding these.
