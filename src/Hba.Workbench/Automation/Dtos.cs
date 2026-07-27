@@ -18,16 +18,41 @@ public sealed record AppState(
     IReadOnlyList<WindowInfo> Windows,
     SettingsInfo Settings);
 
-public sealed record ArchiveInfo(string Path, string BaseName, bool Dirty, int EntryCount, bool Spanned);
+public sealed record ArchiveInfo(string Path, string BaseName, bool Dirty, int EntryCount, bool Spanned, bool Saving);
 
+// Frames is populated only when the caller asks for it (list_entries includeFrames:true); the
+// null-ignoring serializer keeps it off the wire otherwise, so existing callers see no change.
 public sealed record EntryInfo(
     string Path, string Type, ulong RawSize, ulong StoredSize, string Flags,
-    int? Width, int? Height, int? FrameCount);
+    int? Width, int? Height, int? FrameCount, IReadOnlyList<FrameInfo>? Frames = null);
 
+// Pivot convention throughout: the signed offset from the draw anchor to the frame's TOP-LEFT,
+// screen-Y down. The consumer blits at dest = anchor + pivot, so "above the anchor" is negative.
 public sealed record FrameInfo(int Index, int X, int Y, int W, int H, int PivotX, int PivotY);
+
+// A frame-table reply that can also carry a failure reason: used by get_frames (so a bad path is a
+// structured error, not a bare null) and by distribute_pivots (which returns the table it produced,
+// saving the caller a follow-up get_frames).
+public sealed record FramesResult(bool Ok, string? Error, IReadOnlyList<FrameInfo>? Frames, string? Message = null);
 
 // Result of a navigation/action tool: a success flag plus a short human/agent-readable message.
 public sealed record ActionResult(bool Ok, string Message);
+
+// Disk proof returned by save_archive: every file the save wrote (1 .hba + any .hbap parts),
+// RE-READ from disk after the atomic swap, so a caller can verify the bytes that actually landed
+// without reopening the archive.
+public sealed record SavedFile(string Path, long Bytes, string Sha256);
+
+// Entries is the number of entries actually serialised into the file. Bytes and a hash prove WHICH
+// bytes landed; this proves WHAT is in them, so a caller can assert that the thing it just added is
+// accounted for rather than trusting an "ok".
+public sealed record SaveReport(bool Ok, string Message, IReadOnlyList<SavedFile>? Files, int Entries = 0);
+
+// What a completed durable save produced, as returned by MainWindow.SaveArchiveAsync: the files it
+// swapped into place, their re-read disk proof (null only if the proof read itself failed - the save
+// still succeeded), and a note explaining that case.
+public sealed record SaveOutcome(
+    IReadOnlyList<string> Written, IReadOnlyList<SavedFile>? Proof, string? ProofNote);
 
 // A single entry with optional decoded text (for data/json entries) and frame table (spritesheets).
 public sealed record EntryDetail(EntryInfo Info, string? Text, IReadOnlyList<FrameInfo>? Frames);

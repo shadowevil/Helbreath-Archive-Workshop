@@ -13,6 +13,7 @@ public sealed class OpenArchive
     public TreeNode Root = null!;
     public string BaseName = "";
     public byte[] CleanHash = System.Array.Empty<byte>(); // logical fingerprint at last open/save
+    public bool Saving; // a save of this archive is writing to disk right now (blocks re-entry)
 
     // Split policy for this archive: whether saves cap it into <=PartSizeMB volumes. Seeded from
     // the file on open (a spanned .hba reports its own cap) and editable via Tools > Archive splitting.

@@ -26,6 +26,7 @@ public sealed class AnimationWindow : Window
     private readonly IntStepper _ms;
     private readonly CheckBox _guidesBox;
     private readonly CheckBox _onionBox;
+    private readonly CheckBox _trailBox;
     private int _index;
     private bool _playing;
 
@@ -85,12 +86,18 @@ public sealed class AnimationWindow : Window
         _onionBox.IsCheckedChanged += (_, _) => _canvas.SetOnion(_onionBox.IsChecked == true);
         ToolTip.SetTip(_onionBox, "Show the previous frame faintly underneath");
 
+        // Trail: all frames at once, so the pivot sequence reads as a single motion path.
+        _trailBox = new CheckBox { Content = "Trail", IsChecked = false, FontSize = 12 };
+        _trailBox[!ForegroundProperty] = new DynamicResourceExtension("HbaTextBrush");
+        _trailBox.IsCheckedChanged += (_, _) => _canvas.SetTrail(_trailBox.IsChecked == true);
+        ToolTip.SetTip(_trailBox, "Composite every frame at its pivot - shows the whole motion path");
+
         // Frame duration in milliseconds - the same stepper widget the sprite rects use.
         _ms = new IntStepper(5, 60000) { Value = 100 };
         _ms.ValueChanged += () => _timer!.Interval = TimeSpan.FromMilliseconds(Math.Max(1, _ms.Value));
 
         var controls = new WrapPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        foreach (var control in new Control[] { transport, LabeledInline("Backdrop", backdropBox), alignPivot, _guidesBox, _onionBox, LabeledInline("Speed (ms)", _ms) })
+        foreach (var control in new Control[] { transport, LabeledInline("Backdrop", backdropBox), alignPivot, _guidesBox, _onionBox, _trailBox, LabeledInline("Speed (ms)", _ms) })
         {
             control.Margin = new Thickness(0, 4, 24, 4); // generous gap between control groups (and rows, if they wrap)
             control.VerticalAlignment = VerticalAlignment.Center;
@@ -216,6 +223,13 @@ public sealed class AnimationWindow : Window
     // Toggles the previous-frame onion-skin underlay via its checkbox (same UI-in-sync reason).
     public void SetOnion(bool on) => _onionBox.IsChecked = on;
 
+    // Toggles the all-frames trail composite via its checkbox (same UI-in-sync reason).
+    public void SetTrail(bool on) => _trailBox.IsChecked = on;
+
+    // The character-scale reference (ground + head line). No checkbox: it is a measurement value,
+    // set from the MCP tool, and 0 turns it off.
+    public void SetReferenceHeight(int px) => _canvas.SetReferenceHeight(px);
+
     public void SetPlaying(bool play)
     {
         _playing = play && _frames.Count > 1;
@@ -288,7 +302,10 @@ internal sealed class AnimationCanvas : Control
     private bool _alignPivot = true;
     private bool _showGuides;
     private bool _showOnion;
+    private bool _showTrail;
+    private int _referenceHeight;      // 0 = off; else draw a body-height reference above the anchor
     private const double OnionOpacity = 0.45; // ghost strength for the previous-frame underlay
+    private const double TrailOpacity = 0.32; // strength of each non-current frame in trail mode
 
     // Backdrop palette mirrors SpriteCanvas so the two viewers feel identical.
     private static readonly IBrush[] WorkspaceSolid =
@@ -314,6 +331,12 @@ internal sealed class AnimationCanvas : Control
     // every frame is pinned to - the impact column and the ground line).
     private static readonly IPen GuideGridPen = new Pen(new SolidColorBrush(Color.FromArgb(34, 130, 200, 255)), 1);
     private static readonly IPen GuideAxisPen = new Pen(new SolidColorBrush(Color.FromArgb(220, 232, 106, 90)), 1);
+
+    // Scale reference: the ground line the effect stands on and the head line a nominal body height
+    // above it, with a faint band between them for the body's vertical extent. Deliberately a
+    // different hue from the red anchor crosshair so the two overlays never read as one.
+    private static readonly IPen ReferenceLinePen = new Pen(new SolidColorBrush(Color.FromArgb(200, 120, 220, 150)), 1);
+    private static readonly IBrush ReferenceBandBrush = new SolidColorBrush(Color.FromArgb(26, 120, 220, 150));
 
     public AnimationCanvas(Bitmap sheet, byte[] rawRgba, IReadOnlyList<Frame> frames)
     {
@@ -383,6 +406,18 @@ internal sealed class AnimationCanvas : Control
         InvalidateVisual();
     }
 
+    public void SetTrail(bool on)
+    {
+        _showTrail = on;
+        InvalidateVisual();
+    }
+
+    public void SetReferenceHeight(int px)
+    {
+        _referenceHeight = Math.Clamp(px, 0, 4096);
+        InvalidateVisual();
+    }
+
     // The stable content box the frames are laid out inside, in sheet pixels. Aligned mode unions
     // every frame around a common pivot anchor; unaligned mode is just the largest frame, centred.
     private (double boxW, double boxH, double anchorX, double anchorY) ContentBox()
@@ -403,6 +438,14 @@ internal sealed class AnimationCanvas : Control
                 minY = Math.Min(minY, f.PivotY);
                 maxX = Math.Max(maxX, f.PivotX + f.W);
                 maxY = Math.Max(maxY, f.PivotY + f.H);
+            }
+            if (_referenceHeight > 0)
+            {
+                // Keep the reference figure's full extent inside the box (ground line at the anchor,
+                // head line above it), so "does the last frame clear the head" is actually visible
+                // even when no frame reaches that high.
+                minY = Math.Min(minY, -_referenceHeight);
+                maxY = Math.Max(maxY, 0);
             }
             return (maxX - minX, maxY - minY, -minX, -minY);
         }
@@ -479,7 +522,29 @@ internal sealed class AnimationCanvas : Control
             }
         }
 
+        // The scale reference sits UNDER the art: a ground line through the anchor and a second line
+        // a nominal body height above it, so "does this clear the head" is answerable at a glance.
+        // Only meaningful in pivot-aligned mode - unaligned centres each frame and has no anchor, so
+        // the lines would measure from a point the art is not placed against.
+        if (_referenceHeight > 0 && _alignPivot)
+        {
+            DrawReference(context, originX, originY, drawW, scale, anchorY);
+        }
+
         int idx = ((_index % _frames.Count) + _frames.Count) % _frames.Count;
+        // Trail: every frame composited at its own pivot at once, so the whole motion path reads as a
+        // single image - a stutter or a drift in the pivot sequence is obvious immediately. (Onion skin
+        // answers a different question: what changed between two adjacent frames.)
+        if (_showTrail && _frames.Count > 1)
+        {
+            for (int i = 0; i < _frames.Count; i++)
+            {
+                if (i != idx)
+                {
+                    DrawFrame(context, _sheet, _frames[i], boxW, boxH, anchorX, anchorY, originX, originY, scale, integral, TrailOpacity);
+                }
+            }
+        }
         // Onion skin: a faint ghost of the previous frame underneath, so motion (and any pivot drift)
         // reads at a glance. Drawn first, so the current frame sits on top at full opacity.
         if (_showOnion && _frames.Count > 1)
@@ -533,6 +598,21 @@ internal sealed class AnimationCanvas : Control
         {
             context.DrawImage(image, src, dst);
         }
+    }
+
+    // The character-scale reference: a ground line through the pivot anchor and a head line
+    // referenceHeight sprite-pixels above it (screen-Y up = negative pivot), with a translucent band
+    // spanning the body between them. No text - text in an immediate-mode Render leaks a transform
+    // onto the context and displaces every later draw.
+    private void DrawReference(DrawingContext context, double originX, double originY, double drawW,
+        double scale, double anchorY)
+    {
+        double ground = originY + anchorY * scale;
+        double head = originY + (anchorY - _referenceHeight) * scale;
+        var band = new Rect(originX, head, drawW, Math.Max(0, ground - head));
+        context.FillRectangle(ReferenceBandBrush, band);
+        context.DrawLine(ReferenceLinePen, new Point(originX, ground), new Point(originX + drawW, ground));
+        context.DrawLine(ReferenceLinePen, new Point(originX, head), new Point(originX + drawW, head));
     }
 
     // Measurement overlay drawn ON TOP of the frame: a faint sprite-pixel grid (only when zoomed in

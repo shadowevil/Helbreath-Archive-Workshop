@@ -5,27 +5,30 @@ namespace Hba.Workbench;
 
 // The semantic automation surface the Claude Code integration drives. Implemented by MainWindow
 // (see MainWindow.Automation.cs); every method marshals onto the Avalonia UI thread. Observe-level:
-// read state + navigate the UI (open/select/theme/animation) + screenshots. No archive-content
-// mutation, no save-to-disk (that is a later "Full" mode).
+// read state + navigate the UI (open/select/theme/animation) + screenshots. Full-level: archive
+// content mutation, save-to-disk, delete, extract.
 public interface IAutomationHost
 {
     // Observe
     Task<AppState> GetStateAsync();
     Task<ScreenshotResult> ScreenshotAsync(string? target);
-    Task<IReadOnlyList<EntryInfo>> ListEntriesAsync(string? archivePath);
+    Task<IReadOnlyList<EntryInfo>> ListEntriesAsync(string? archivePath, bool includeFrames);
     Task<EntryDetail?> GetEntryAsync(string path, bool includeText);
-    Task<IReadOnlyList<FrameInfo>?> GetFramesAsync(string? path);
+    Task<FramesResult> GetFramesAsync(string? path);
 
     // Navigate (changes view state, not archive content)
     Task<ActionResult> OpenArchiveAsync(string path, string? keyPath);
     Task<ActionResult> CloseArchiveAsync(string path);
+    Task<ActionResult> ReloadArchiveAsync(string? archivePath, bool force);
+    Task<ActionResult> QuitAsync(bool force);
     Task<ActionResult> SelectEntryAsync(string path);
     Task<ActionResult> SelectFrameAsync(int index);
     Task<IReadOnlyList<int>?> GetSelectionAsync();
     Task<ActionResult> SelectFramesAsync(int[] indices);
     Task<ActionResult> SetThemeAsync(string mode);
     Task<ActionResult> SetBackdropAsync(string mode);
-    Task<ActionResult> ViewAnimationAsync(string? backdrop, int? speedMs, bool? play, bool? guides, bool? onion);
+    Task<ActionResult> ViewAnimationAsync(string? backdrop, int? speedMs, bool? play, bool? guides, bool? onion,
+        bool? trail, int? referenceHeight);
     Task<ActionResult> AnimationControlAsync(string action, int? speedMs, int? frame);
 
     // Full mode: mutate archive content in memory (marks the archive dirty) or save it to disk.
@@ -34,13 +37,15 @@ public interface IAutomationHost
     Task<ActionResult> RemoveFrameAsync(int index);
     Task<ActionResult> CenterPivotAsync(int? index);
     Task<ActionResult> CenterAllPivotsAsync(string? path);
+    Task<FramesResult> DistributePivotsAsync(string? path, string anchor, double fromY, double toY,
+        string horizontal, int? constantX, double? fromX, double? toX, string easing);
     Task<ActionResult> AutoRectangleAsync(string? path);
     Task<ActionResult> CombineFramesAsync(int[] indices, string? path);
     Task<ActionResult> MoveFrameAsync(int index, int to, string? path);
     Task<ActionResult> ExtractFrameAsync(int index, string destFile, string? format, string? path);
     Task<ActionResult> ReplaceFrameAsync(int index, string sourceFile, string? path);
     Task<ActionResult> ExportFramesJsonAsync(string destFile, string? path);
-    Task<ActionResult> ImportFramesJsonAsync(string sourceFile, string? path);
+    Task<ActionResult> ImportFramesJsonAsync(string? sourceFile, string? inlineJson, string? path);
     Task<ActionResult> DeleteAllFramesAsync(string? path);
     Task<ActionResult> ArrangeFramesAsync(bool tight, int? columns, int? spacing, int? margin, int? maxWidth, int? maxHeight, string? path);
     Task<ActionResult> UndoAsync();
@@ -50,7 +55,7 @@ public interface IAutomationHost
     Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath);
     Task<ActionResult> RenameEntryAsync(string oldPath, string newPath);
     Task<ActionResult> DeleteEntryAsync(string path);
-    Task<ActionResult> SaveAsync(string? archivePath);
+    Task<SaveReport> SaveAsync(string? archivePath);
     Task<ActionResult> ExtractEntryAsync(string path, string destFile, string? format);
     Task<ActionResult> ExtractAllAsync(string? archivePath, string destDir);
     Task<ActionResult> SetSettingAsync(string key, string value);

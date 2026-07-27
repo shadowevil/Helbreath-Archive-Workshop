@@ -123,7 +123,7 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "screenshot",
-            "Capture a PNG of one or more application windows and return them as images. 'target' picks what to capture: 'main' (default), 'animation', 'all', or a case-insensitive window-title substring. Spawned windows (e.g. the animation preview) are captured individually, even when occluded.",
+            "Capture a PNG of one or more application windows. 'target' picks what to capture: 'main' (default), 'animation', 'all', or a case-insensitive window-title substring. Spawned windows (e.g. the animation preview) are captured individually, even when occluded. By default the PNGs come back as inline image blocks; pass 'destFile' to WRITE them to disk instead and get back {ok, files:[{path,width,height}]} - far cheaper when you only want to save or post-process the capture. With multiple windows and a destFile, later files get a _2, _3 ... suffix.",
             new
             {
                 type = "object",
@@ -134,6 +134,11 @@ public sealed class IntegrationController : IDisposable
                         type = "string",
                         description = "'main' (default), 'animation', 'all', or a window-title substring.",
                     },
+                    destFile = new
+                    {
+                        type = "string",
+                        description = "Absolute .png path to write to; omit to receive inline image blocks instead.",
+                    },
                 },
             },
             IntegrationMode.Observe,
@@ -143,6 +148,45 @@ public sealed class IntegrationController : IDisposable
                     ? t.GetString()
                     : null;
                 var shot = await _host.ScreenshotAsync(target);
+                string? destFile = Str(args, "destFile");
+                if (destFile is not null)
+                {
+                    // Writing to a caller-named path is a disk write, and Observe promises none:
+                    // an unvalidated path here would let a read-only session truncate any file on
+                    // the machine (including an open .hba) with PNG bytes. Same gate the force
+                    // options on reload_archive / quit use.
+                    if (Mode != IntegrationMode.Full)
+                    {
+                        return ToolResult.Err("destFile writes to disk, which requires Full mode; omit it to receive the PNG inline in Observe.");
+                    }
+                    if (shot.Images.Count == 0)
+                    {
+                        return ToolResult.Err($"No window matched '{target}'.");
+                    }
+                    // Refuse anything that is not a .png: the overwhelmingly likely cause of a
+                    // non-image extension here is a mistyped path, and this call truncates.
+                    if (!destFile.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return ToolResult.Err($"destFile must end in .png (got '{destFile}') - refusing to overwrite it.");
+                    }
+                    var written = new List<object>();
+                    try
+                    {
+                        for (int i = 0; i < shot.Images.Count; i++)
+                        {
+                            var img = shot.Images[i];
+                            string path = i == 0
+                                ? destFile
+                                : System.IO.Path.Combine(
+                                    System.IO.Path.GetDirectoryName(destFile) ?? ".",
+                                    System.IO.Path.GetFileNameWithoutExtension(destFile) + "_" + (i + 1) + System.IO.Path.GetExtension(destFile));
+                            System.IO.File.WriteAllBytes(path, Convert.FromBase64String(img.Base64Png));
+                            written.Add(new { path = System.IO.Path.GetFullPath(path), width = img.Width, height = img.Height, title = img.Title });
+                        }
+                    }
+                    catch (Exception ex) { return ToolResult.Err($"could not write screenshot: {ex.Message}"); }
+                    return ToolResult.Json(new { ok = true, files = written });
+                }
                 var items = new List<object>
                 {
                     new
@@ -159,16 +203,28 @@ public sealed class IntegrationController : IDisposable
                 return new ToolResult(items);
             }));
 
-        // Serializes an ActionResult as the tool result, flagging isError when the action failed.
+        // Serializes an ActionResult as the tool result. ONE failure shape across the whole surface:
+        // success is {ok:true, message}, failure is {ok:false, error} with isError set - so a caller
+        // reads .error on every failure path rather than guessing which field holds the reason.
         static ToolResult AsResult(ActionResult r) =>
-            new(new object[] { new { type = "text", text = JsonSerializer.Serialize(r, JsonOpts.Pretty) } }, !r.Ok);
+            r.Ok
+                ? ToolResult.Json(new { ok = true, message = r.Message })
+                : ToolResult.Err(r.Message);
 
         _registry.Register(new ToolDef(
             "list_entries",
-            "List entries in an open archive: path, type, sizes, on-disk flags, and image/sheet dimensions (no payload is decoded). 'archive' picks which open archive by full path or base name; omit for the active one.",
-            new { type = "object", properties = new { archive = new { type = "string", description = "Full path or base name of an open archive; omit for the active one." } } },
+            "List entries in an open archive: path, type, sizes, on-disk flags, and image/sheet dimensions (no payload is decoded). 'archive' picks which open archive by full path or base name; omit for the active one. Set includeFrames=true to also return every spritesheet's FULL frame table (index/x/y/w/h/pivotX/pivotY) in the same call - that audits a whole archive's pivots in one request instead of a get_frames per sheet. Frame tables live in the directory, so this still decodes no pixels.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    archive = new { type = "string", description = "Full path or base name of an open archive; omit for the active one." },
+                    includeFrames = new { type = "boolean", description = "Include each spritesheet's full frame table (default false)." },
+                },
+            },
             IntegrationMode.Observe,
-            async a => ToolResult.Json(await _host.ListEntriesAsync(Str(a, "archive")))));
+            async a => ToolResult.Json(await _host.ListEntriesAsync(Str(a, "archive"), Bool(a, "includeFrames") ?? false))));
 
         _registry.Register(new ToolDef(
             "get_entry",
@@ -194,13 +250,15 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "get_frames",
-            "Return the frame table (index, x, y, w, h, pivotX, pivotY) of a spritesheet. 'path' selects the sheet; omit to use the entry currently on screen.",
+            "Return the frame table (index, x, y, w, h, pivotX, pivotY) of a spritesheet. 'path' selects the sheet; omit to use the entry currently on screen. PIVOT CONVENTION: a pivot is the signed offset from the draw anchor to the frame's TOP-LEFT, screen-Y down - the consumer blits at dest = anchor + pivot, so 'above the anchor' is negative. A missing entry or a non-spritesheet returns {ok:false, error} with the isError flag, never a bare null. To read every sheet at once, use list_entries includeFrames:true.",
             new { type = "object", properties = new { path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } } },
             IntegrationMode.Observe,
             async a =>
             {
-                var frames = await _host.GetFramesAsync(Str(a, "path"));
-                return frames is null ? ToolResult.Err("no spritesheet selected or found at that path.") : ToolResult.Json(frames);
+                var r = await _host.GetFramesAsync(Str(a, "path"));
+                return r.Ok
+                    ? ToolResult.Json(r.Frames ?? (object)Array.Empty<FrameInfo>())
+                    : ToolResult.Err(r.Error ?? "no frames.");
             }));
 
         _registry.Register(new ToolDef(
@@ -232,6 +290,51 @@ public sealed class IntegrationController : IDisposable
             {
                 string? path = Str(a, "path");
                 return path is null ? ToolResult.Err("'path' is required.") : AsResult(await _host.CloseArchiveAsync(path));
+            }));
+
+        _registry.Register(new ToolDef(
+            "reload_archive",
+            "Re-open an archive from disk, replacing the in-memory copy - the direct way to verify what a save actually wrote (the trailer is validated at open, and each entry's content hash as it decodes). Refuses if the archive has unsaved changes, unless force:true (Full mode only) discards them. 'archive' is a full path or base name; omit for the active one.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    archive = new { type = "string", description = "Full path or base name of the open archive; omit for the active one." },
+                    force = new { type = "boolean", description = "Discard unsaved in-memory changes and reload anyway (requires Full mode)." },
+                },
+            },
+            IntegrationMode.Observe,
+            async a =>
+            {
+                bool force = Bool(a, "force") ?? false;
+                if (force && Mode != IntegrationMode.Full)
+                {
+                    return ToolResult.Err("force:true requires Full mode (it discards unsaved changes).");
+                }
+                return AsResult(await _host.ReloadArchiveAsync(Str(a, "archive"), force));
+            }));
+
+        _registry.Register(new ToolDef(
+            "quit",
+            "Gracefully exit the app (the ONLY sanctioned way for automation to close it - never taskkill; a kill during a save can tear the file). Refuses while a save is writing to disk, and refuses on unsaved changes unless force:true (Full mode only) discards them. The reply is sent first; the window closes ~0.4s later and the MCP server goes down with it.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    force = new { type = "boolean", description = "Discard unsaved changes and quit anyway (requires Full mode)." },
+                },
+            },
+            IntegrationMode.Observe,
+            async a =>
+            {
+                bool force = Bool(a, "force") ?? false;
+                if (force && Mode != IntegrationMode.Full)
+                {
+                    return ToolResult.Err("force:true requires Full mode (it discards unsaved changes).");
+                }
+                return AsResult(await _host.QuitAsync(force));
             }));
 
         _registry.Register(new ToolDef(
@@ -294,7 +397,7 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "view_animation",
-            "Open the non-blocking animation preview for the spritesheet currently on screen (requires a sheet with frames and pixel data). Optional: backdrop (Dark/Light/Grey), speedMs (frame duration), play (start/pause), guides (show the measurement overlay: a sprite-pixel grid + a crosshair through the pivot anchor - the impact column and ground line - for pixel-perfect alignment checks), onion (onion-skin the previous frame faintly under the current one, so motion + pivot drift are visible).",
+            "Open the non-blocking animation preview for the spritesheet currently on screen (requires a sheet with frames and pixel data). Optional: backdrop (Dark/Light/Grey), speedMs (frame duration), play (start/pause), guides (measurement overlay: sprite-pixel grid + a crosshair through the pivot anchor - the impact column and ground line), onion (ghost the PREVIOUS frame under the current one - shows frame-to-frame change), trail (composite EVERY frame at its pivot at once - shows the whole motion path in one image, so a stutter or drift in the pivot sequence is obvious), referenceHeight (draw a character-scale reference: a ground line through the anchor plus a head line that many sprite-pixels above it, with the body band between - answers 'does the last frame clear the head'; 0 turns it off; the view expands to keep the figure visible).",
             new
             {
                 type = "object",
@@ -305,20 +408,23 @@ public sealed class IntegrationController : IDisposable
                     play = new { type = "boolean", description = "Start playing (true) or open paused (false)." },
                     guides = new { type = "boolean", description = "Show the measurement overlay (pixel grid + anchor crosshair)." },
                     onion = new { type = "boolean", description = "Onion-skin the previous frame faintly under the current one." },
+                    trail = new { type = "boolean", description = "Composite every frame at its pivot simultaneously (the whole motion path)." },
+                    referenceHeight = new { type = "integer", description = "Character-scale reference height in sprite pixels above the anchor (e.g. 80 for a nominal body); 0 = off." },
                 },
             },
             IntegrationMode.Observe,
-            async a => AsResult(await _host.ViewAnimationAsync(Str(a, "backdrop"), Int(a, "speedMs"), Bool(a, "play"), Bool(a, "guides"), Bool(a, "onion")))));
+            async a => AsResult(await _host.ViewAnimationAsync(Str(a, "backdrop"), Int(a, "speedMs"), Bool(a, "play"),
+                Bool(a, "guides"), Bool(a, "onion"), Bool(a, "trail"), Int(a, "referenceHeight")))));
 
         _registry.Register(new ToolDef(
             "animation_control",
-            "Control the open animation preview window and step through frames manually. action = play, pause, close, next, prev, first, last, goto, guides_on, guides_off, onion_on, or onion_off. 'goto' needs a 'frame' index (0-based). Stepping (next/prev/first/last/goto) pauses playback so you can inspect a single frame; the reply reports the current frame. guides_on/guides_off toggle the measurement overlay (pixel grid + anchor crosshair); onion_on/onion_off toggle the previous-frame onion-skin underlay. Optional speedMs updates the frame duration.",
+            "Control the open animation preview window and step through frames manually. action = play, pause, close, next, prev, first, last, goto, guides_on, guides_off, onion_on, onion_off, trail_on, or trail_off. 'goto' needs a 'frame' index (0-based). Stepping (next/prev/first/last/goto) pauses playback so you can inspect a single frame; the reply reports the current frame. guides_on/guides_off toggle the measurement overlay (pixel grid + anchor crosshair); onion_on/onion_off toggle the previous-frame ghost; trail_on/trail_off toggle the all-frames composite that shows the entire motion path at once. Optional speedMs updates the frame duration. (referenceHeight is set via view_animation.)",
             new
             {
                 type = "object",
                 properties = new
                 {
-                    action = new { type = "string", @enum = new[] { "play", "pause", "close", "next", "prev", "first", "last", "goto", "guides_on", "guides_off", "onion_on", "onion_off" } },
+                    action = new { type = "string", @enum = new[] { "play", "pause", "close", "next", "prev", "first", "last", "goto", "guides_on", "guides_off", "onion_on", "onion_off", "trail_on", "trail_off" } },
                     frame = new { type = "integer", description = "Target frame index for 'goto' (0-based)." },
                     speedMs = new { type = "integer", description = "Frame duration in milliseconds (5-60000)." },
                 },
@@ -357,7 +463,7 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "update_frame",
-            "Update fields of a frame (by index) on the current spritesheet. Any of x/y/w/h/pivotX/pivotY may be given; omitted fields are unchanged.",
+            "Update fields of a frame (by index) on the current spritesheet. Any of x/y/w/h/pivotX/pivotY may be given; omitted fields are unchanged. PIVOT CONVENTION: a pivot is the signed offset from the draw anchor to the frame's TOP-LEFT, screen-Y down - the consumer blits at dest = anchor + pivot, so 'above the anchor' is negative. To set a whole animation's pivots as a motion path, use distribute_pivots instead of a call per frame.",
             new
             {
                 type = "object",
@@ -387,21 +493,64 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "center_pivot",
-            "Snap a frame's pivot to its centre (matching the client's blit). 'index' selects the frame; omit to use the selected one.",
+            "Snap a frame's pivot to its centre, i.e. (-W/2, -H/2). 'index' selects the frame; omit to use the selected one. PIVOT CONVENTION: the signed offset from the draw anchor to the frame's TOP-LEFT, screen-Y down (the consumer blits at dest = anchor + pivot). Half-pixels round to even, so an odd width like 23 gives -12.",
             new { type = "object", properties = new { index = new { type = "integer" } } },
             IntegrationMode.Full,
             async a => AsResult(await _host.CenterPivotAsync(Int(a, "index")))));
 
         _registry.Register(new ToolDef(
             "center_all_pivots",
-            "Snap EVERY frame's pivot to its frame centre on a spritesheet (a batch of center_pivot, same -W/2,-H/2 convention). 'path' selects the sheet by full archive path; omit to use the entry on screen. Marks the archive dirty (call save_archive to persist).",
+            "Snap EVERY frame's pivot to its frame centre on a spritesheet (a batch of center_pivot, same (-W/2,-H/2) convention and the same half-to-even rounding). 'path' selects the sheet by full archive path; omit to use the entry on screen. PIVOT CONVENTION: the signed offset from the draw anchor to the frame's TOP-LEFT, screen-Y down (dest = anchor + pivot). For an animation that should TRAVEL rather than sit centred, use distribute_pivots. Marks the archive dirty (call save_archive to persist).",
             new { type = "object", properties = new { path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } } },
             IntegrationMode.Full,
             async a => AsResult(await _host.CenterAllPivotsAsync(Str(a, "path")))));
 
         _registry.Register(new ToolDef(
+            "distribute_pivots",
+            "Author a multi-frame animation's motion path in one call: spread the frames' pivots along a straight line so the effect travels smoothly. The line is walked by a REFERENCE POINT on each frame - its 'centre', 'bottom' or 'top' edge, chosen with 'anchor' - NOT by the raw pivot. That matters because the pivot is the frame's TOP-LEFT offset and these sheets are tight crops of varying size, so lerping the pivot directly makes a taller frame sit higher at the same intended position (the exact jitter this removes). "
+            + "PER FRAME i of n: t = i/(n-1) (n=1 -> t=0); refY = fromY + (toY-fromY)*t; pivotY = round(refY - h*k) with k = 0.5 centre | 1.0 bottom | 0.0 top. "
+            + "HORIZONTAL: 'centre' -> pivotX = -(w/2) per frame; 'constant' -> pivotX = constantX everywhere (needs constantX); 'keep' -> pivotX untouched. If fromX/toX are given they drive pivotX the same way (referenced to the frame's centre column) and 'horizontal' is ignored. "
+            + "PIVOT CONVENTION: the signed offset from the draw anchor to the frame's TOP-LEFT, screen-Y down (dest = anchor + pivot), so ABOVE the anchor is NEGATIVE. ROUNDING: Math.Round half-to-even, identical to center_pivot (w=23 -> -12, w=45 -> -22). "
+            + "EXAMPLES: a vortex rising from the caster's feet to above their head -> {anchor:'centre', fromY:2, toY:-65, horizontal:'centre'}; a plume growing upward from a fixed base -> {anchor:'bottom', fromY:0, toY:0, horizontal:'centre'} (every frame's BOTTOM edge pinned to the anchor regardless of height). "
+            + "One undo step; returns the resulting frame table. Marks the archive dirty (call save_archive to persist).",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the entry on screen." },
+                    anchor = new { type = "string", @enum = new[] { "centre", "bottom", "top" }, description = "Which point on each frame rides the line." },
+                    fromY = new { type = "number", description = "That point's offset from the draw anchor on the FIRST frame (negative = above)." },
+                    toY = new { type = "number", description = "Same for the LAST frame." },
+                    horizontal = new { type = "string", @enum = new[] { "centre", "constant", "keep" }, description = "How pivotX is set (ignored when fromX/toX are given). Default centre." },
+                    constantX = new { type = "integer", description = "Required when horizontal = 'constant'." },
+                    fromX = new { type = "number", description = "Optional: also travel horizontally - the frame centre's offset on the first frame." },
+                    toX = new { type = "number", description = "Optional: same for the last frame." },
+                    easing = new { type = "string", @enum = new[] { "linear" }, description = "Interpolation (default linear)." },
+                },
+                required = new[] { "anchor", "fromY", "toY" },
+            },
+            IntegrationMode.Full,
+            async a =>
+            {
+                string? anchor = Str(a, "anchor");
+                if (anchor is null) return ToolResult.Err("'anchor' is required (centre, bottom, or top).");
+                if (Num(a, "fromY") is not double fromY || Num(a, "toY") is not double toY)
+                {
+                    return ToolResult.Err("'fromY' and 'toY' are required (numbers).");
+                }
+                var r = await _host.DistributePivotsAsync(
+                    Str(a, "path"), anchor, fromY, toY,
+                    Str(a, "horizontal") ?? "centre", Int(a, "constantX"),
+                    Num(a, "fromX"), Num(a, "toX"), Str(a, "easing") ?? "linear");
+                return r.Ok
+                    ? ToolResult.Json(new { ok = true, message = r.Message, frames = r.Frames })
+                    : ToolResult.Err(r.Error ?? "distribute_pivots failed.");
+            }));
+
+        _registry.Register(new ToolDef(
             "auto_rectangle",
-            "Auto-detect frame rectangles from an image's pixels: every group of touching (8-connected) non-transparent pixels (alpha > 0) becomes a tight rectangle, then any rectangles whose areas overlap are merged into one enclosing rectangle. Frames are returned in reading order (top-to-bottom, then left-to-right) with pivot (0,0). 'path' selects the entry by full archive path; omit for the one on screen. A plain image entry is promoted to a spritesheet so the detected frames have a home (its pixels are unchanged); an existing spritesheet's frames are replaced. Marks the archive dirty (call save_archive to persist).",
+            "Auto-detect frame rectangles from an image's pixels: every group of touching (8-connected) non-transparent pixels (alpha > 0) becomes a tight rectangle, then any rectangles whose areas overlap are merged into one enclosing rectangle. Frames are returned in reading order (top-to-bottom, then left-to-right) with pivot (0,0). 'path' selects the entry by full archive path; omit for the one on screen. A plain image entry is promoted to a spritesheet so the detected frames have a home (its pixels are unchanged); on an existing spritesheet detection is ADDITIVE: pixels already inside a frame are skipped and only newly found rectangles are appended. Marks the archive dirty (call save_archive to persist).",
             new { type = "object", properties = new { path = new { type = "string", description = "Image or spritesheet entry path; omit for the current entry." } } },
             IntegrationMode.Full,
             async a => AsResult(await _host.AutoRectangleAsync(Str(a, "path")))));
@@ -487,17 +636,48 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "export_frames_json",
-            "Write a spritesheet's frame table (sheet dimensions plus every frame's x/y/w/h/pivotX/pivotY) to a JSON file on disk. 'path' selects the sheet; omit for the entry on screen. (To read the frames inline instead, use get_frames.)",
+            "Write a spritesheet's frame table to a JSON file on disk: {sheetW, sheetH, frames:[{index,x,y,w,h,pivotX,pivotY}]}. Each frame carries the same 'index' field get_frames returns, so the two shapes are interchangeable and import_frames_json accepts either. 'path' selects the sheet; omit for the entry on screen. (To read the frames inline instead, use get_frames, or list_entries includeFrames:true for a whole archive.)",
             new { type = "object", properties = new { destFile = new { type = "string", description = "Absolute output .json path." }, path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } }, required = new[] { "destFile" } },
             IntegrationMode.Full,
             async a => { string? df = Str(a, "destFile"); return df is null ? ToolResult.Err("'destFile' is required.") : AsResult(await _host.ExportFramesJsonAsync(df, Str(a, "path"))); }));
 
         _registry.Register(new ToolDef(
             "import_frames_json",
-            "Replace an entry's entire frame table from a JSON file (accepts {\"frames\":[...]} or a bare array of {x,y,w,h,pivotX,pivotY}) - handy for bulk-editing frames externally. Works on any image or spritesheet with viewable pixels; a plain image is promoted to a spritesheet so the imported frames have a home (undoable). 'path' selects the entry; omit for the one on screen. Marks the archive dirty.",
-            new { type = "object", properties = new { sourceFilePath = new { type = "string", description = "Absolute path of the frame-data .json." }, path = new { type = "string", description = "Image or spritesheet entry path; omit for the current entry." } }, required = new[] { "sourceFilePath" } },
+            "Replace an entry's entire frame table, either from a JSON file ('sourceFilePath') or from an inline 'frames' array - pass one of the two; inline skips the temp-file round trip. Accepts {\"frames\":[...]} or a bare array of {x,y,w,h,pivotX,pivotY}; an 'index' field (as emitted by get_frames and export_frames_json) is ignored, so those shapes can be fed straight back in. Works on any image or spritesheet with viewable pixels; a plain image is promoted to a spritesheet so the imported frames have a home (undoable). 'path' selects the entry; omit for the one on screen. Marks the archive dirty.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    sourceFilePath = new { type = "string", description = "Absolute path of the frame-data .json (omit if passing 'frames')." },
+                    frames = new
+                    {
+                        type = "array",
+                        description = "Inline frame table; an alternative to sourceFilePath.",
+                        items = new
+                        {
+                            type = "object",
+                            properties = new
+                            {
+                                x = new { type = "integer" }, y = new { type = "integer" },
+                                w = new { type = "integer" }, h = new { type = "integer" },
+                                pivotX = new { type = "integer" }, pivotY = new { type = "integer" },
+                            },
+                        },
+                    },
+                    path = new { type = "string", description = "Image or spritesheet entry path; omit for the current entry." },
+                },
+            },
             IntegrationMode.Full,
-            async a => { string? sp = Str(a, "sourceFilePath"); return sp is null ? ToolResult.Err("'sourceFilePath' is required.") : AsResult(await _host.ImportFramesJsonAsync(sp, Str(a, "path"))); }));
+            async a =>
+            {
+                string? sp = Str(a, "sourceFilePath");
+                string? inline = a.ValueKind == JsonValueKind.Object && a.TryGetProperty("frames", out var fr) && fr.ValueKind == JsonValueKind.Array
+                    ? fr.GetRawText() : null;
+                return sp is null && inline is null
+                    ? ToolResult.Err("pass either 'frames' (inline array) or 'sourceFilePath'.")
+                    : AsResult(await _host.ImportFramesJsonAsync(sp, inline, Str(a, "path")));
+            }));
 
         _registry.Register(new ToolDef(
             "delete_all_frames",
@@ -604,10 +784,16 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "save_archive",
-            "Write an archive to disk (the slow, real zstd save). 'archive' picks which open archive by full path or base name; omit for the active one.",
+            "Durably write an archive to disk (the slow, real zstd save). Does not return until the bytes are flushed and atomically swapped over the old file - a kill at any point leaves the complete old or complete new file at that path, never a torn one. (Per file, and against process death, not power loss; a spanned archive commits one part at a time, but a mixed set is detected on read via per-entry content hashes, never silently served.) The result includes the number of entries written plus each written file's path, byte size, and sha256 RE-READ from disk as proof - assert on 'entries' to confirm an add/delete actually made it in, rather than trusting ok:true. Dirty clears only on success. 'archive' picks which open archive by full path or base name; omit for the active one.",
             new { type = "object", properties = new { archive = new { type = "string" } } },
             IntegrationMode.Full,
-            async a => AsResult(await _host.SaveAsync(Str(a, "archive")))));
+            async a =>
+            {
+                var r = await _host.SaveAsync(Str(a, "archive"));
+                return r.Ok
+                    ? ToolResult.Json(new { ok = true, message = r.Message, entries = r.Entries, files = r.Files })
+                    : ToolResult.Err(r.Message);
+            }));
 
         _registry.Register(new ToolDef(
             "extract_entry",
@@ -653,9 +839,27 @@ public sealed class IntegrationController : IDisposable
         a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
             ? v.GetString() : null;
 
-    private static int? Int(JsonElement a, string name) =>
-        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var i)
-            ? i : null;
+    // A number argument that may be fractional (the pivot-distribution endpoints), unlike Int.
+    private static double? Num(JsonElement a, string name) =>
+        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d)
+            ? d : null;
+
+    // Integer argument. A JSON number written with a decimal point (80.0) fails TryGetInt32, and a
+    // model emitting that shape is common enough that silently ignoring the argument is the worst
+    // outcome - so accept any numerically integral value, and only reject genuinely fractional ones.
+    private static int? Int(JsonElement a, string name)
+    {
+        if (a.ValueKind != JsonValueKind.Object || !a.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Number)
+        {
+            return null;
+        }
+        if (v.TryGetInt32(out int i))
+        {
+            return i;
+        }
+        return v.TryGetDouble(out double d) && d == Math.Floor(d) && d >= int.MinValue && d <= int.MaxValue
+            ? (int)d : null;
+    }
 
     private static int[] IntArray(JsonElement a, string name)
     {

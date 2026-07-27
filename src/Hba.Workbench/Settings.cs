@@ -23,7 +23,7 @@ public sealed class Settings
     // Claude Code integration (togglable local MCP control surface). Mode persists so the toggle
     // survives a restart; the token is generated once on first enable and kept so the `claude mcp
     // add` command stays valid across launches (it is a local-loopback secret).
-    public string IntegrationMode { get; set; } = "Off"; // Off | Observe
+    public string IntegrationMode { get; set; } = "Off"; // Off | Observe | Full
     public int IntegrationPort { get; set; } = 8787;
     public string IntegrationToken { get; set; } = "";
 

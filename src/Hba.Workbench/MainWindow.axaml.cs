@@ -37,6 +37,8 @@ public partial class MainWindow : Window
     private AnimationWindow? _animationWindow;
     private Entry? _currentEntry;
     private bool _forceClose;
+    private int _savesInFlight;  // saves currently writing to disk (blocks window close)
+    private bool _closeQueued;   // a blocked close is waiting for saves to drain
     private bool _activateOnOpen;
     private OpenArchive? _activeOwner;
     private IntegrationController? _integration;
@@ -581,6 +583,12 @@ public partial class MainWindow : Window
                 o => string.Equals(o.Path, path, System.StringComparison.OrdinalIgnoreCase));
             if (existing >= 0)
             {
+                // Re-opening a file already in the workspace SWAPS in a new OpenArchive. Anything
+                // still pointing at the old one (the active-archive pointer, the on-screen entry,
+                // its undo stacks) would now be aimed at a detached copy: edits would appear to
+                // succeed, show up in reads that follow the same pointer, and then be silently
+                // dropped by a save, which serialises whatever is in _open. Retarget them here.
+                DetachOwner(_open[existing], owner);
                 _open[existing] = owner;
                 _roots[existing] = root;
             }
@@ -596,6 +604,41 @@ public partial class MainWindow : Window
         {
             StatusText.Text = $"Could not open: {ex.Message}";
             return false;
+        }
+    }
+
+    // Drops every reference to an OpenArchive that is leaving the workspace (closed, or replaced by
+    // a fresh load of the same file). `replacement` is the archive taking its place, or null when it
+    // is simply going away. Nothing may keep pointing at `old` afterwards: a stale pointer turns
+    // later edits into writes against an archive nobody saves.
+    private void DetachOwner(OpenArchive old, OpenArchive? replacement)
+    {
+        foreach (var e in old.Archive.EntriesUnsorted())
+        {
+            _history.Remove(e); // undo stacks key off the discarded Entry objects
+        }
+        if (ReferenceEquals(_activeOwner, old))
+        {
+            _activeOwner = replacement;
+        }
+        // If the viewer is showing an entry from the departing archive, tear the view down: its
+        // canvas / frame editor / animation window all hold that Entry by reference.
+        bool viewingOld = _currentEntry is { } cur && old.Archive.EntriesUnsorted().Any(e => ReferenceEquals(e, cur));
+        if (viewingOld)
+        {
+            if (_animationWindow is not null)
+            {
+                _animationWindow.Close();
+                _animationWindow = null;
+            }
+            _currentEntry = null;
+            _currentCanvas = null;
+            _currentFrameEditor = null;
+            TabStrip.IsVisible = false;
+            Breadcrumb.IsVisible = false;
+            ShowPlaceholder(replacement is null && _open.Count <= 1
+                ? "Open a .hba archive to browse its contents."
+                : "Select an entry to inspect it.");
         }
     }
 
@@ -708,10 +751,17 @@ public partial class MainWindow : Window
 
     private async void SaveOwner(OpenArchive owner) => await SaveArchiveAsync(owner);
 
-    // Saves an archive to disk off the UI thread (level-19 zstd on a big archive is slow),
-    // stamps the clean fingerprint, and refreshes its subtree. Returns false on failure.
-    private async System.Threading.Tasks.Task<bool> SaveArchiveAsync(OpenArchive owner)
+    // Saves an archive to disk off the UI thread (level-19 zstd on a big archive is slow), stamps
+    // the clean fingerprint, and refreshes its subtree. Returns what the save durably wrote (1 .hba
+    // + any .hbap parts) plus its re-read disk proof, or null on failure/busy - the dirty flag
+    // clears only on success, so a failed or interrupted save keeps reporting dirty.
+    private async System.Threading.Tasks.Task<SaveOutcome?> SaveArchiveAsync(OpenArchive owner)
     {
+        if (owner.Saving)
+        {
+            StatusText.Text = $"A save of {owner.BaseName} is already writing to disk.";
+            return null;
+        }
         int level = _settings.CompressionLevel;
         // Splitting off => one huge part max, so SaveSplit writes a single .hba (and cleans up any
         // stale sidecars from a previous split). Splitting on => cap each file at PartSizeMB.
@@ -721,17 +771,39 @@ public partial class MainWindow : Window
         SaveProgress.Value = 0;
         SaveProgress.IsVisible = true;
         var progress = new System.Progress<double>(p => SaveProgress.Value = p * 100);
+        owner.Saving = true;
+        _savesInFlight++;
         System.Collections.Generic.List<string> written;
+        System.Collections.Generic.IReadOnlyList<SavedFile>? proof = null;
+        string? proofNote = null;
         try
         {
             written = await System.Threading.Tasks.Task.Run(
                 () => owner.Archive.SaveSplit(owner.Path, partMax, owner.Key, level, progress));
+            // Re-read the swapped files for the caller's disk proof while STILL holding the save
+            // guard: released early, a concurrent save could swap different bytes underneath and the
+            // "proof" would describe someone else's write.
+            try
+            {
+                proof = await System.Threading.Tasks.Task.Run(() => ReadDiskProof(written));
+            }
+            catch (System.Exception ex)
+            {
+                // The bytes are durably on disk; only the verification read failed. Report that
+                // honestly rather than turning a good save into a reported failure.
+                proofNote = $"saved, but the disk proof could not be read back: {ex.Message}";
+            }
         }
         catch (System.Exception ex)
         {
             SaveProgress.IsVisible = false;
             StatusText.Text = $"Save failed: {ex.Message}";
-            return false;
+            return null;
+        }
+        finally
+        {
+            owner.Saving = false;
+            _savesInFlight--;
         }
         SaveProgress.IsVisible = false;
         if (written.Count > 1)
@@ -745,7 +817,24 @@ public partial class MainWindow : Window
         RefreshRoot(owner);
         UpdateDirty(owner);
         UpdateStatus();
-        return true;
+        return new SaveOutcome(written, proof, proofNote);
+    }
+
+    // Reads back every file a save just swapped into place and hashes it, so a caller can verify
+    // the bytes that actually landed on disk without reopening the archive.
+    private static System.Collections.Generic.IReadOnlyList<SavedFile> ReadDiskProof(
+        System.Collections.Generic.IEnumerable<string> written)
+    {
+        var list = new System.Collections.Generic.List<SavedFile>();
+        foreach (string f in written)
+        {
+            byte[] bytes = System.IO.File.ReadAllBytes(f);
+            list.Add(new SavedFile(
+                System.IO.Path.GetFullPath(f),
+                bytes.LongLength,
+                System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()));
+        }
+        return list;
     }
 
     // A cheap logical fingerprint of an archive: paths, types, per-entry content hashes and meta
@@ -827,7 +916,7 @@ public partial class MainWindow : Window
         _autoSaveTimer?.Stop();
         if (_autoSavePending is { } owner && _open.Contains(owner) && IsDirty(owner))
         {
-            if (await SaveArchiveAsync(owner))
+            if (await SaveArchiveAsync(owner) is not null)
             {
                 StatusText.Text = $"Auto-saved {owner.BaseName}";
             }
@@ -2066,6 +2155,96 @@ public partial class MainWindow : Window
         return (true, $"Centered pivot on {sheet.Frames.Count} frame{(sheet.Frames.Count == 1 ? "" : "s")}.");
     }
 
+    // Spreads a multi-frame animation's pivots along a straight line, so the effect travels smoothly
+    // from one point to another. This exists because the pivots ARE the motion path: the client blits
+    // at dest = anchor + pivot, so authoring an effect means authoring its pivot sequence.
+    //
+    // The line is walked by a REFERENCE POINT on each frame (its centre, bottom or top edge), NOT by
+    // the raw pivot. That distinction is the whole point: the pivot is the frame's TOP-LEFT offset, and
+    // these sheets are tight crops of varying size, so lerping the pivot directly would make a taller
+    // frame sit higher at the same intended position - reintroducing exactly the jitter this removes.
+    //
+    // Rounding matches FrameEditorView.CenteredPivot (Math.Round, half-to-even), so a frame centred by
+    // this tool and one centred by center_pivot agree exactly.
+    private (bool Ok, string Msg) DistributePivotsCore(Entry entry, OpenArchive owner,
+        string anchor, double fromY, double toY, string horizontal, int? constantX,
+        double? fromX, double? toX, string easing)
+    {
+        if (entry is not { Type: EntryType.Spritesheet, Sheet: { } sheet })
+        {
+            return (false, "distribute_pivots needs a spritesheet entry.");
+        }
+        int n = sheet.Frames.Count;
+        if (n == 0)
+        {
+            return (false, "no frames to distribute.");
+        }
+        // k = where on the frame the reference point sits, as a fraction of its height.
+        double k = anchor.ToLowerInvariant() switch
+        {
+            "centre" or "center" => 0.5,
+            "bottom" => 1.0,
+            "top" => 0.0,
+            _ => -1,
+        };
+        if (k < 0)
+        {
+            return (false, $"unknown anchor '{anchor}' - use centre, bottom, or top.");
+        }
+        string mode = horizontal.ToLowerInvariant();
+        if (mode is not ("centre" or "center" or "constant" or "keep"))
+        {
+            return (false, $"unknown horizontal mode '{horizontal}' - use centre, constant, or keep.");
+        }
+        bool travelX = fromX is not null || toX is not null;
+        if (!travelX && mode == "constant" && constantX is null)
+        {
+            return (false, "horizontal 'constant' requires 'constantX'.");
+        }
+        if (!easing.Equals("linear", StringComparison.OrdinalIgnoreCase))
+        {
+            return (false, $"unknown easing '{easing}' - only 'linear' is supported.");
+        }
+        // fromX/toX drive the horizontal explicitly; a missing end defaults to the other one (so
+        // passing only fromX pins X to a constant reference position rather than travelling).
+        double x0 = fromX ?? toX ?? 0, x1 = toX ?? fromX ?? 0;
+
+        PushUndoFor(entry, false);
+        for (int i = 0; i < n; i++)
+        {
+            var f = sheet.Frames[i];
+            double t = n == 1 ? 0 : (double)i / (n - 1); // linear easing
+            double refY = fromY + (toY - fromY) * t;
+            f.PivotY = ClampPivot(System.Math.Round(refY - f.H * k, System.MidpointRounding.ToEven));
+            if (travelX)
+            {
+                // Same treatment horizontally, referenced to the frame's centre column (the only
+                // sensible horizontal analogue of the vertical anchor).
+                double refX = x0 + (x1 - x0) * t;
+                f.PivotX = ClampPivot(System.Math.Round(refX - f.W * 0.5, System.MidpointRounding.ToEven));
+            }
+            else if (mode is "centre" or "center")
+            {
+                f.PivotX = ClampPivot(-System.Math.Round(f.W / 2.0, System.MidpointRounding.ToEven));
+            }
+            else if (mode == "constant")
+            {
+                f.PivotX = ClampPivot(constantX!.Value);
+            }
+            // "keep" leaves PivotX untouched.
+            sheet.Frames[i] = f;
+        }
+        RefreshFramesInPlace(entry, owner, _currentCanvas?.SelectedIndex ?? -1);
+
+        var first = sheet.Frames[0];
+        var last = sheet.Frames[n - 1];
+        string xNote = travelX ? $"x {x0:0.##}->{x1:0.##}" : $"horizontal {mode}";
+        return (true, $"Distributed pivots over {n} frame{(n == 1 ? "" : "s")}: {anchor} anchor {fromY:0.##}->{toY:0.##}, {xNote}. " +
+                      $"Frame 0 pivot ({first.PivotX},{first.PivotY}) -> frame {n - 1} pivot ({last.PivotX},{last.PivotY}).");
+    }
+
+    private static short ClampPivot(double v) => (short)System.Math.Clamp(v, -32768, 32767);
+
     // Groups an image's non-transparent (alpha > 0) pixels into frame rectangles. Touching pixels
     // (8-connected) form one group with a tight bounding box; any two boxes that overlap are then
     // merged into their union until none intersect. Frames come back in reading order (top-to-bottom,
@@ -2359,14 +2538,19 @@ public partial class MainWindow : Window
         return (true, $"Replaced frame {index} ({f.W}x{f.H}).");
     }
 
-    // The frame table as pretty JSON: sheet dims plus every frame's x/y/w/h/pivot.
-    private static string FramesToJson(SpritesheetMeta sheet) =>
-        System.Text.Json.JsonSerializer.Serialize(new
+    // The frame table as pretty JSON: sheet dims plus every frame's index/x/y/w/h/pivot. The index is
+    // redundant with array position but keeps this shape interchangeable with get_frames, so a script
+    // written against one does not break on the other; the importer ignores it.
+    private static string FramesToJson(SpritesheetMeta sheet)
+    {
+        int i = 0;
+        return System.Text.Json.JsonSerializer.Serialize(new
         {
             sheetW = (int)sheet.SheetW,
             sheetH = (int)sheet.SheetH,
-            frames = sheet.Frames.ConvertAll(f => new { x = (int)f.X, y = (int)f.Y, w = (int)f.W, h = (int)f.H, pivotX = (int)f.PivotX, pivotY = (int)f.PivotY }),
+            frames = sheet.Frames.ConvertAll(f => new { index = i++, x = (int)f.X, y = (int)f.Y, w = (int)f.W, h = (int)f.H, pivotX = (int)f.PivotX, pivotY = (int)f.PivotY }),
         }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+    }
 
     private static int JsonInt(System.Text.Json.JsonElement el, string name) =>
         el.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Number && v.TryGetInt32(out int i) ? i : 0;
@@ -2909,7 +3093,7 @@ public partial class MainWindow : Window
             $"\"{owner.BaseName}\" has unsaved changes. Save before closing?");
         return result switch
         {
-            ConfirmResult.Save => await SaveArchiveAsync(owner),
+            ConfirmResult.Save => await SaveArchiveAsync(owner) is not null,
             ConfirmResult.Discard => true,
             _ => false,
         };
@@ -2917,10 +3101,7 @@ public partial class MainWindow : Window
 
     private void RemoveArchive(OpenArchive owner)
     {
-        foreach (var e in owner.Archive.EntriesUnsorted())
-        {
-            _history.Remove(e); // drop undo stacks for the closing archive's entries
-        }
+        DetachOwner(owner, null); // drop undo stacks + the active pointer + the viewer if it showed this archive
         int idx = _open.IndexOf(owner);
         if (idx >= 0)
         {
@@ -2935,6 +3116,30 @@ public partial class MainWindow : Window
 
     protected override async void OnClosing(WindowClosingEventArgs e)
     {
+        // Never let the window die while a save is writing to disk - a teardown mid-write is
+        // exactly the torn-save incident this guards against. The close re-fires once saves drain.
+        if (_savesInFlight > 0)
+        {
+            e.Cancel = true;
+            StatusText.Text = "A save is writing to disk; the window will close when it finishes.";
+            if (!_closeQueued)
+            {
+                _closeQueued = true;
+                var waiter = new Avalonia.Threading.DispatcherTimer { Interval = System.TimeSpan.FromMilliseconds(100) };
+                waiter.Tick += (_, _) =>
+                {
+                    if (_savesInFlight > 0)
+                    {
+                        return;
+                    }
+                    waiter.Stop();
+                    _closeQueued = false;
+                    Close();
+                };
+                waiter.Start();
+            }
+            return;
+        }
         if (!_forceClose && _open.Any(IsDirty))
         {
             e.Cancel = true;

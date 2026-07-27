@@ -76,8 +76,8 @@ settings pane (that pane is for remote/OAuth connectors); project MCP servers su
 | Mode | What's available |
 |------|------------------|
 | **Off** | Server stopped. |
-| **Observe** | Read + navigate + screenshots (16 tools). No content changes, no disk writes. |
-| **Full** | Everything, incl. edit/save/delete/extract (41 tools). |
+| **Observe** | Read + navigate + screenshots (18 tools). No content changes, no disk writes. |
+| **Full** | Everything, incl. edit/save/delete/extract (44 tools). |
 
 Mutation tools are **hidden and refused** in Observe (`tools/list` shows only what the current mode
 allows; calling a higher-mode tool returns a JSON-RPC error). Check the mode with `ping` or
@@ -87,28 +87,33 @@ allows; calling a higher-mode tool returns a JSON-RPC error). Check the mode wit
 
 ## 3. Tools
 
-Results are JSON: read tools return a JSON object/array; action tools return `{ "ok": bool, "message":
-string }` (failures set the MCP `isError` flag); `screenshot` returns image blocks.
+Results are **always JSON**, in exactly two shapes: success is `{ "ok": true, "message": ... }` (read
+tools return their data instead — an object or array), and **every** failure is
+`{ "ok": false, "error": string }` with the MCP `isError` flag set. Errors are never bare prose and
+the reason is always in `error`, so one parser handles every tool and both paths. `screenshot`
+returns image blocks unless you pass `destFile`.
 
 ### Observe — perceive & navigate
 | Tool | Args | Purpose |
 |------|------|---------|
 | `ping` | — | Health + version + current mode. |
 | `get_state` | — | **Primary "eyes":** open archives (path, dirty, count), active archive, current entry, selected frame, open windows, settings. |
-| `list_entries` | `archive?` | All entries: path, type, sizes, flags, dimensions (no decode). |
+| `list_entries` | `archive?`, `includeFrames?` | All entries: path, type, sizes, flags, dimensions (no decode). `includeFrames:true` also returns every sheet's **full frame table** — audits a whole archive's pivots in one call instead of a `get_frames` per sheet. |
 | `get_entry` | `path`, `includeText?` | One entry's details; text for data/json; frame table for sheets. |
-| `get_frames` | `path?` | Frame table `[{index,x,y,w,h,pivotX,pivotY}]` (defaults to current sheet). |
-| `screenshot` | `target?` | PNG of `main` (default) / `animation` / `all` / a window-title substring. |
+| `get_frames` | `path?` | Frame table `[{index,x,y,w,h,pivotX,pivotY}]` (defaults to current sheet). A bad path returns `{ok:false,error}` + `isError`, never a bare null. |
+| `screenshot` | `target?`, `destFile?` | PNG of `main` (default) / `animation` / `all` / a window-title substring. `destFile` **writes to disk** and returns `{ok,files:[{path,width,height}]}` instead of inline base64 — it is a disk write, so it needs **Full** mode and the path must end in `.png`. |
 | `open_archive` | `path`, `keyPath?` | Open a `.hba` from disk (this is how you open files). |
 | `close_archive` | `path` | Close by full path or base name (refuses if unsaved). |
+| `reload_archive` | `archive?`, `force?` | Re-open from disk, replacing the in-memory copy — the direct save-verification read (validates the trailer at open, and each entry's content hash as it decodes). Refuses if dirty unless `force` (Full only). |
+| `quit` | `force?` | Graceful app exit — the ONLY sanctioned way to close the app (never taskkill). Refuses while a save is writing; refuses on unsaved changes unless `force` (Full only). Window closes ~0.4 s after the reply. |
 | `select_entry` | `path` | Show an entry in the viewer (like clicking it). |
 | `select_frame` | `index` | Select a frame of the current spritesheet. |
 | `get_selection` | — | Frame indices currently multi-selected on the canvas. |
 | `select_frames` | `indices` | Set the canvas multi-selection (programmatic Ctrl+click). |
 | `set_theme` | `mode` | `System` / `Light` / `Dark`. |
 | `set_backdrop` | `mode` | Viewer backdrop `Dark` / `Light` / `Grey`. |
-| `view_animation` | `backdrop?`, `speedMs?`, `play?`, `guides?`, `onion?` | Open the animation preview for the current sheet (`onion` ghosts the previous frame under the current one). |
-| `animation_control` | `action`, `frame?`, `speedMs?` | `play`/`pause`/`close`/`next`/`prev`/`first`/`last`/`goto`(+`frame`)/`guides_on`/`guides_off`/`onion_on`/`onion_off`. Stepping pauses playback and reports the current frame. |
+| `view_animation` | `backdrop?`, `speedMs?`, `play?`, `guides?`, `onion?`, `trail?`, `referenceHeight?` | Open the animation preview for the current sheet. `onion` ghosts the previous frame (frame-to-frame change); **`trail`** composites *every* frame at its pivot at once (the whole motion path in one image); **`referenceHeight`** draws a character-scale reference — ground line at the anchor plus a head line that many sprite-px above it — so "does the last frame clear the head" is answerable at a glance. |
+| `animation_control` | `action`, `frame?`, `speedMs?` | `play`/`pause`/`close`/`next`/`prev`/`first`/`last`/`goto`(+`frame`)/`guides_on`/`guides_off`/`onion_on`/`onion_off`/`trail_on`/`trail_off`. Stepping pauses playback and reports the current frame. |
 
 ### Full — mutate content (marks the archive dirty; save is explicit)
 | Tool | Args | Purpose |
@@ -118,13 +123,14 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 | `remove_frame` | `index` | Remove a frame. |
 | `center_pivot` | `index?` | Snap a frame's pivot to its centre. |
 | `center_all_pivots` | `path?` | Snap **every** frame's pivot to its centre (defaults to the current sheet). |
+| `distribute_pivots` | `path?`, `anchor`, `fromY`, `toY`, `horizontal?`, `constantX?`, `fromX?`, `toX?`, `easing?` | **Author a whole animation's motion path in one call** — see §6. One undo step; returns the resulting frame table. |
 | `auto_rectangle` | `path?` | Auto-detect frame rectangles from the pixels (8-connected non-transparent groups, overlapping boxes merged); **additive** (skips pixels already inside a frame); promotes a plain image to a spritesheet. |
 | `combine_frames` | `indices?`, `path?` | Merge 2+ frames into one bounding-box union (pivot reset to 0,0); omit `indices` to use the current selection. |
 | `move_frame` | `index`, `to`, `path?` | Reorder a frame to a new index (move up/down = ±1, or any absolute position). |
 | `extract_frame` | `index`, `destFile`, `format?`, `path?` | Export one frame's pixels to a PNG/WebP file. |
 | `replace_frame` | `index`, `sourceFilePath`, `path?` | Replace one frame's pixels from an image (must match the frame's exact WxH). |
-| `export_frames_json` | `destFile`, `path?` | Write the frame table (dims + all frames) to a JSON file. |
-| `import_frames_json` | `sourceFilePath`, `path?` | Replace the whole frame table from a JSON file (bulk edit). |
+| `export_frames_json` | `destFile`, `path?` | Write the frame table (dims + all frames, each with its `index`) to a JSON file — same frame shape as `get_frames`. |
+| `import_frames_json` | `sourceFilePath?`, `frames?`, `path?` | Replace the whole frame table from a JSON file **or an inline `frames` array** (no temp file). An `index` field is ignored, so `get_frames` / `export_frames_json` output feeds straight back in. |
 | `delete_all_frames` | `path?` | Remove every frame rectangle (pixels kept). |
 | `arrange_frames` | `tight?`,`columns?`,`spacing?`,`margin?`,`maxWidth?`,`maxHeight?`,`path?` | Compact the sheet: crop to frames and repack (shelf-pack or dynamic grid). |
 | `undo` / `redo` | — | Step the current entry's per-entry edit history. |
@@ -133,7 +139,7 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 | `replace_entry` | `path`, `sourceFilePath` | Replace content in place (images decode to RGBA + update dims). |
 | `rename_entry` | `oldPath`, `newPath` | Rename/move an entry or a folder prefix. |
 | `delete_entry` | `path` | Delete an entry or a whole folder prefix. |
-| `save_archive` | `archive?` | Write to disk (the real, slow zstd save). |
+| `save_archive` | `archive?` | Durable atomic write (tmp + flush + swap; a kill leaves the complete old or new file, never a torn one — see the scoping note in §5). Returns disk proof: the number of `entries` written plus each file's path, byte size, and sha256 **re-read from disk**. Assert on `entries` to confirm an add/delete actually landed — byte size alone is not proof, since a re-save changes it through recompression anyway. Dirty clears only on success. |
 | `extract_entry` | `path`, `destFile`, `format?` | Export one entry (images re-encoded png/webp; else raw). |
 | `extract_all` | `destDir`, `archive?` | Export the whole archive to a folder. |
 | `set_setting` | `key`, `value` | `autoSave`(bool), `compressionLevel`(1-22), `extractImageFormat`(png/webp), `backdrop`. |
@@ -148,8 +154,10 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
    act on the spritesheet currently on screen, so `select_entry` it first.
 3. **Screenshot to confirm.** Use `screenshot` (including spawned windows like `animation`) to verify a
    visual result. Step frames one at a time with `animation_control goto`/`next` for precise inspection.
-4. **Edit → save.** Mutations only change memory + mark the archive dirty; call `save_archive` to
-   persist. `get_state` shows `dirty` per archive.
+4. **Edit → save → verify.** Mutations only change memory + mark the archive dirty; call
+   `save_archive` to persist. `get_state` shows `dirty` and `saving` per archive. The save result's
+   per-file sha256 (re-read from disk after the atomic swap) is the cheap proof; `reload_archive`
+   is the deep check (re-opens from disk, validating all hashes).
 
 ---
 
@@ -157,6 +165,16 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
 
 - **Local only.** The server binds `127.0.0.1` and requires the bearer token on every request. Nothing
   is sent off-machine.
+- **Never kill the process — use `quit`.** Saves are atomic (write `<name>.hba.tmp`, flush to the
+  device, swap over the original), so a kill can no longer tear the archive, but it CAN still lose
+  unsaved in-memory edits and orphan the window. `quit` refuses while anything is unsaved or a save
+  is in flight; window close is likewise blocked while a save is writing.
+- **What "atomic" covers, exactly.** The guarantee is **per file** and against **process death**
+  (kill/crash) — each final path holds the complete old or the complete new file. It is not a
+  power-loss guarantee: contents are flushed, but the rename's directory entry is not. A **spanned**
+  archive (`.hba` + `.hbap1…`) commits one file at a time, so a kill mid-sequence can leave a mixed
+  set; that is *detected, never silently served* — every entry's content hash is verified on decode,
+  so a stale part fails loudly, and a mixed set with differing part lengths is rejected at open.
 - **JSON path escaping.** Tool args are JSON — pass paths with **forward slashes** (`C:/dir/x.hba`) or
   escaped backslashes. Archive-targeting tools also accept the **base name** (e.g. `"x.hba"`), which
   sidesteps path escaping entirely.
@@ -166,8 +184,67 @@ string }` (failures set the MCP `isError` flag); `screenshot` returns image bloc
   refused.
 - **Frame edits target the current sheet.** They go through the live editor, so select the spritesheet
   first; the correct archive is marked dirty automatically.
+- **Pivot convention (load-bearing).** A pivot is the **signed offset from the draw anchor to the
+  frame's TOP-LEFT**, screen-Y down: the consumer blits at `dest = anchor + pivot`, so *above* the
+  anchor is **negative**. For a multi-frame effect the pivots **are** the motion path — they are not
+  cosmetic. Stated in the descriptions of `get_frames`, `update_frame`, `center_pivot`,
+  `center_all_pivots` and `distribute_pivots`.
 - **Pixel-perfect alignment.** The animation preview's **Guides** overlay (pixel grid + a crosshair
   through the pivot anchor) is the fast **visual** check — toggle it with `view_animation guides:true`
   or `animation_control guides_on`. For the **numeric ground truth**, measure the raw sprite pixels
   yourself (extract the sheet and analyse it): the preview auto-fits and integer-zooms, so screenshots
   are for spotting issues, not sub-pixel measurement.
+
+---
+
+## 6. Authoring an effect's pivots (`distribute_pivots`)
+
+The core authoring operation for a multi-frame effect is *"make this animation travel smoothly from
+here to there"*. `distribute_pivots` does it in one call.
+
+**It interpolates a reference POINT on each frame, not the raw pivot.** That distinction is the whole
+point: the pivot is the frame's *top-left* offset, and these sheets are tight crops of varying size,
+so lerping the pivot directly makes a taller frame sit higher at the same intended position — exactly
+the jitter you are removing. `anchor` picks which point rides the line: `centre`, `bottom` or `top`.
+
+Per frame *i* of *n*:
+
+    t       = i / (n - 1)                        # n == 1 -> t = 0
+    refY    = fromY + (toY - fromY) * t
+    pivotY  = round(refY - h * k)                # k = 0.5 centre | 1.0 bottom | 0.0 top
+
+    horizontal "centre"   -> pivotX = -(w / 2) per frame
+               "constant" -> pivotX = constantX for every frame (constantX required)
+               "keep"     -> pivotX untouched
+    fromX/toX, if given, drive pivotX the same way (referenced to the frame's centre column)
+    and "horizontal" is ignored.
+
+**Rounding:** `Math.Round` half-to-**even**, identical to `center_pivot`/`center_all_pivots`, so the
+tools always agree. On an odd width the half-pixel tie goes to the **even** value, which means it
+alternates rather than always rounding the same way: `w=21 -> -10`, `w=23 -> -12`, `w=25 -> -12`,
+`w=45 -> -22`. Don't pre-compute a pivot table from a "round up" assumption — read the frame table
+the call returns.
+
+**A vortex rising from the caster's feet to above their head** (nominal body height 80px):
+
+```json
+{ "path": "sprites/effects/energy_ball_3", "anchor": "centre", "fromY": 2, "toY": -65, "horizontal": "centre" }
+```
+
+Frame 0's centre lands exactly on `+2` (the ground line) and frame 14's on `-65`, clearing an 80px
+head; the centre rises in even ~4.8px steps. Verify it with
+`view_animation { trail: true, referenceHeight: 80 }` — the trail composites the whole path into one
+image and the reference draws the body the effect has to clear.
+
+**A plume growing upward from a fixed base** rather than travelling:
+
+```json
+{ "anchor": "bottom", "fromY": 0, "toY": 0, "horizontal": "centre" }
+```
+
+Every frame's *bottom* edge is pinned to the anchor regardless of its height, so the art grows upward
+off the ground instead of drifting.
+
+**Auditing what still needs authoring:** `list_entries { includeFrames: true }` returns every sheet's
+frame table in one call (~0.2s for a 150-sheet archive), so "which effects are still at 0,0" is a
+single request plus a filter.

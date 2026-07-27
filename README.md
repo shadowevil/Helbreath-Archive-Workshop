@@ -42,12 +42,13 @@ Prerequisite: the .NET 8 SDK.
     git submodule update --init
     dotnet build Workshop.sln
 
-## Publish (portable, self-contained win-x64)
+## Publish (portable win-x64, framework-dependent)
 
     dotnet publish src/Hba.Workbench/Hba.Workbench.csproj /p:PublishProfile=win-x64
 
 Output lands in `src/Hba.Workbench/bin/publish/` - one small exe plus a few native
-sidecar DLLs (Skia / HarfBuzz / ANGLE), fully self-contained to its own folder.
+sidecar DLLs (Skia / HarfBuzz / ANGLE). Requires the .NET 8 runtime on the target
+machine (the publish profile is framework-dependent, not self-contained).
 
 ## Layout
 

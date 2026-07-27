@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 namespace Hba.Workbench;
 
 // Permission level of the integration. Off = server stopped. Observe = read + navigate + screenshots.
-// Full = content mutation / save / delete (a later phase). Ordered so a tool's MinMode gates it.
+// Full = content mutation / save / delete. Ordered so a tool's MinMode gates it.
 public enum IntegrationMode
 {
     Off = 0,
@@ -23,8 +23,11 @@ public sealed record ToolResult(IReadOnlyList<object> Content, bool IsError = fa
     public static ToolResult Json(object data) =>
         new(new object[] { new { type = "text", text = JsonSerializer.Serialize(data, JsonOpts.Pretty) } });
 
-    // An error result: same shape, but isError=true so Claude sees the failure and can adjust.
-    public static ToolResult Err(string message) => new(new object[] { new { type = "text", text = message } }, true);
+    // An error result: isError=true so Claude sees the failure and can adjust. The body is JSON like
+    // every other reply - a caller that parses tool output should never have to special-case errors
+    // as bare prose (a script written against the success shape used to crash on the error shape).
+    public static ToolResult Err(string message) =>
+        new(new object[] { new { type = "text", text = JsonSerializer.Serialize(new { ok = false, error = message }, JsonOpts.Pretty) } }, true);
 }
 
 // One registered tool: its MCP name/description/JSON-Schema, the minimum mode that unlocks it, and

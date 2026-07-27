@@ -15,7 +15,8 @@ namespace Hba.Workbench;
 
 // MainWindow's implementation of the automation surface the Claude Code integration drives. The
 // transport (McpServer) runs on background threads; every method here hops onto the Avalonia UI
-// thread before touching window state. Observe-only for Phase 0: read state and render screenshots.
+// thread before touching window state. Covers the whole IAutomationHost surface: observe, navigate,
+// and Full-level content mutation / save / delete / extract.
 public partial class MainWindow : IAutomationHost
 {
     private const int TextCap = 200_000; // cap decoded text returned by get_entry
@@ -26,12 +27,12 @@ public partial class MainWindow : IAutomationHost
 
     // --- observe ---------------------------------------------------------------------
 
-    public Task<IReadOnlyList<EntryInfo>> ListEntriesAsync(string? archivePath) => OnUi(() =>
+    public Task<IReadOnlyList<EntryInfo>> ListEntriesAsync(string? archivePath, bool includeFrames) => OnUi(() =>
     {
         var owner = OwnerFor(archivePath);
         IReadOnlyList<EntryInfo> list = owner is null
             ? Array.Empty<EntryInfo>()
-            : owner.Archive.Entries().Select(Describe).ToList();
+            : owner.Archive.Entries().Select(e => includeFrames ? DescribeWithFrames(e) : Describe(e)).ToList();
         return list;
     });
 
@@ -54,15 +55,26 @@ public partial class MainWindow : IAutomationHost
         return new EntryDetail(Describe(e), text, frames);
     });
 
-    public Task<IReadOnlyList<FrameInfo>?> GetFramesAsync(string? path) => OnUi<IReadOnlyList<FrameInfo>?>(() =>
+    public Task<FramesResult> GetFramesAsync(string? path) => OnUi(() =>
     {
+        // Distinguish the two failure modes so a caller can tell a typo'd path (or a manifest id that
+        // shares another effect's sheet) from an entry that simply is not a spritesheet.
         Entry? e = path is null ? _currentEntry : FindEntry(path)?.Entry;
+        if (e is null)
+        {
+            return new FramesResult(false, path is null
+                ? "no entry on screen - select a spritesheet or pass 'path'."
+                : $"no entry at '{path}'.", null);
+        }
         if (e is not { Type: EntryType.Spritesheet, Sheet: { } sheet })
         {
-            return null;
+            return new FramesResult(false, $"'{e.Path}' is a {e.Type} entry, not a spritesheet (no frame table).", null);
         }
-        return sheet.Frames.Select((f, i) => new FrameInfo(i, f.X, f.Y, f.W, f.H, f.PivotX, f.PivotY)).ToList();
+        return new FramesResult(true, null, FrameTable(sheet));
     });
+
+    private static IReadOnlyList<FrameInfo> FrameTable(SpritesheetMeta sheet) =>
+        sheet.Frames.Select((f, i) => new FrameInfo(i, f.X, f.Y, f.W, f.H, f.PivotX, f.PivotY)).ToList();
 
     // --- navigate --------------------------------------------------------------------
 
@@ -105,6 +117,75 @@ public partial class MainWindow : IAutomationHost
         }
         RemoveArchive(owner);
         return new ActionResult(true, $"Closed {owner.BaseName}.");
+    });
+
+    // Re-opens an archive from disk in place, replacing the in-memory copy - the direct way to
+    // verify what a save actually wrote (Open validates the trailer + per-entry hashes).
+    public Task<ActionResult> ReloadArchiveAsync(string? archivePath, bool force) => OnUi(() =>
+    {
+        var owner = OwnerFor(archivePath);
+        if (owner is null)
+        {
+            return new ActionResult(false, "no open archive matches that path.");
+        }
+        if (owner.Saving)
+        {
+            return new ActionResult(false, "a save of this archive is writing to disk; retry once it completes.");
+        }
+        if (IsDirty(owner) && !force)
+        {
+            return new ActionResult(false, "refusing to reload: unsaved changes would be lost (pass force:true in Full mode to discard them).");
+        }
+        // LoadArchive reads the key from the _key field, which is also the user's staged keyfile for
+        // the NEXT open - borrow it for this reload only, then put it back. Replacing the open copy
+        // (retargeting the active pointer, the viewer and the undo stacks) is LoadArchive's job.
+        byte[] stagedKey = _key;
+        _key = owner.Key;
+        bool loaded = LoadArchive(owner.Path);
+        _key = stagedKey;
+        if (!loaded)
+        {
+            // The old in-memory copy is untouched on failure.
+            return new ActionResult(false, $"reload failed: {StatusText.Text}");
+        }
+        var fresh = _open.First(o => string.Equals(o.Path, owner.Path, StringComparison.OrdinalIgnoreCase));
+        return new ActionResult(true, $"Reloaded {fresh.BaseName} from disk ({fresh.Archive.Count} entries).");
+    });
+
+    // Graceful app exit for automation - never taskkill the app (a kill during a save can tear the
+    // file). Refuses while a save is writing; refuses on unsaved changes unless force.
+    public Task<ActionResult> QuitAsync(bool force) => OnUi(() =>
+    {
+        if (_savesInFlight > 0)
+        {
+            return new ActionResult(false, "refusing to quit: a save is writing to disk. Retry once it completes (get_state shows per-archive 'saving').");
+        }
+        var dirty = _open.Where(IsDirty).Select(o => o.BaseName).ToList();
+        if (dirty.Count > 0 && !force)
+        {
+            // In Observe neither remedy is actually reachable, so do not send the caller after them.
+            string remedy = _integration?.Mode == IntegrationMode.Full
+                ? "save_archive first, or pass force:true to discard them."
+                : "saving and force:true both require Full mode; switch mode in the app (Tools > Claude Code Integration) or close the window by hand.";
+            return new ActionResult(false, $"refusing to quit: unsaved changes in {string.Join(", ", dirty)}. {remedy}");
+        }
+        // Only a forced quit may bypass the on-close dirty prompt. Without force, edits arriving
+        // during the grace window below must still block the close rather than be discarded.
+        _forceClose = force;
+        // Answer first, close second: the response must leave the HTTP server before Close() tears
+        // the app (and the server) down. Re-check at fire time - the app is still live until then.
+        DispatcherTimer.RunOnce(() =>
+        {
+            if (!force && (_savesInFlight > 0 || _open.Any(IsDirty)))
+            {
+                StatusText.Text = "Quit cancelled: the workspace changed after the quit request.";
+                return;
+            }
+            Close();
+        }, TimeSpan.FromMilliseconds(400));
+        return new ActionResult(true, dirty.Count > 0
+            ? $"Quitting; discarding unsaved changes in {string.Join(", ", dirty)}."
+            : "Quitting.");
     });
 
     public Task<ActionResult> SelectEntryAsync(string path) => OnUi(() =>
@@ -170,7 +251,8 @@ public partial class MainWindow : IAutomationHost
         return new ActionResult(true, $"Backdrop set to {mode}.");
     });
 
-    public Task<ActionResult> ViewAnimationAsync(string? backdrop, int? speedMs, bool? play, bool? guides, bool? onion) => OnUi(() =>
+    public Task<ActionResult> ViewAnimationAsync(string? backdrop, int? speedMs, bool? play, bool? guides, bool? onion,
+        bool? trail, int? referenceHeight) => OnUi(() =>
     {
         int? bd = null;
         if (backdrop is not null)
@@ -198,6 +280,14 @@ public partial class MainWindow : IAutomationHost
         {
             _animationWindow?.SetGuides(g);
         }
+        if (trail is bool tr)
+        {
+            _animationWindow?.SetTrail(tr);
+        }
+        if (referenceHeight is int rh)
+        {
+            _animationWindow?.SetReferenceHeight(rh);
+        }
         if (onion is bool o)
         {
             _animationWindow?.SetOnion(o);
@@ -224,6 +314,8 @@ public partial class MainWindow : IAutomationHost
             case "guides_off": _animationWindow.SetGuides(false); break;
             case "onion_on": _animationWindow.SetOnion(true); break;
             case "onion_off": _animationWindow.SetOnion(false); break;
+            case "trail_on": _animationWindow.SetTrail(true); break;
+            case "trail_off": _animationWindow.SetTrail(false); break;
             case "goto":
                 if (frame is null)
                 {
@@ -232,7 +324,7 @@ public partial class MainWindow : IAutomationHost
                 _animationWindow.GoToFrame(frame.Value);
                 break;
             default:
-                return new ActionResult(false, $"unknown action '{action}' - use play, pause, next, prev, first, last, goto, guides_on, guides_off, onion_on, onion_off, or close.");
+                return new ActionResult(false, $"unknown action '{action}' - use play, pause, next, prev, first, last, goto, guides_on, guides_off, onion_on, onion_off, trail_on, trail_off, or close.");
         }
         if (speedMs is int s)
         {
@@ -247,11 +339,22 @@ public partial class MainWindow : IAutomationHost
     {
         if (string.IsNullOrEmpty(archivePath))
         {
-            return _activeOwner ?? _open.FirstOrDefault();
+            // Belt and braces: never hand back an archive that is no longer in the workspace. A
+            // detached owner still answers reads and accepts edits, but no save will ever serialise
+            // it - which reads as "the tool said ok and nothing happened".
+            return _activeOwner is { } a && _open.Contains(a) ? a : _open.FirstOrDefault();
         }
+        // open_archive stores the GetFullPath-normalised path, so the raw string a caller opened
+        // with may not match it literally (forward slashes, a relative path, or an 8.3 short name
+        // like C:\Users\SHADOW~1\... which normalises to the long form). Compare the normalised
+        // form too, so the same string that opened an archive can also address and close it.
+        string? full = null;
+        try { full = System.IO.Path.GetFullPath(archivePath); }
+        catch { /* not a usable path - the literal/base-name comparisons below still apply */ }
         return _open.FirstOrDefault(o =>
             string.Equals(o.Path, archivePath, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(o.BaseName, archivePath, StringComparison.OrdinalIgnoreCase));
+            string.Equals(o.BaseName, archivePath, StringComparison.OrdinalIgnoreCase) ||
+            (full is not null && string.Equals(o.Path, full, StringComparison.OrdinalIgnoreCase)));
     }
 
     private (OpenArchive Owner, Entry Entry)? FindEntry(string path)
@@ -351,6 +454,25 @@ public partial class MainWindow : IAutomationHost
     public Task<ActionResult> CenterAllPivotsAsync(string? path) =>
         WithEntry(path, "a spritesheet", ApplyCenterAllPivots);
 
+    public Task<FramesResult> DistributePivotsAsync(string? path, string anchor, double fromY, double toY,
+        string horizontal, int? constantX, double? fromX, double? toX, string easing) => OnUi(() =>
+    {
+        if (ResolveEntryAndOwner(path) is not { } hit)
+        {
+            return new FramesResult(false, path is null
+                ? "no entry on screen - select a spritesheet or pass 'path'."
+                : $"no entry at '{path}'.", null);
+        }
+        var (ok, msg) = DistributePivotsCore(hit.Entry, hit.Owner, anchor, fromY, toY, horizontal, constantX, fromX, toX, easing);
+        if (!ok)
+        {
+            return new FramesResult(false, msg, null);
+        }
+        // Hand back the table this produced, so the caller can verify the motion path without a
+        // follow-up get_frames.
+        return new FramesResult(true, null, FrameTable(hit.Entry.Sheet!), msg);
+    });
+
     public Task<ActionResult> AutoRectangleAsync(string? path) =>
         WithEntry(path, "an image entry", ApplyAutoRectangle);
 
@@ -392,12 +514,25 @@ public partial class MainWindow : IAutomationHost
             return (true, $"Exported {sheet.Frames.Count} frames to {destFile}.");
         });
 
-    public Task<ActionResult> ImportFramesJsonAsync(string sourceFile, string? path) =>
+    public Task<ActionResult> ImportFramesJsonAsync(string? sourceFile, string? inlineJson, string? path) =>
         WithEntry(path, "an image or spritesheet", (e, o) =>
         {
+            // Inline frames win when both are supplied; either one alone is enough, so a caller that
+            // already has the table in hand skips the temp-file round trip entirely.
             string json;
-            try { json = System.IO.File.ReadAllText(sourceFile); }
-            catch (Exception ex) { return (false, $"could not read source file: {ex.Message}"); }
+            if (inlineJson is not null)
+            {
+                json = inlineJson;
+            }
+            else if (sourceFile is not null)
+            {
+                try { json = System.IO.File.ReadAllText(sourceFile); }
+                catch (Exception ex) { return (false, $"could not read source file: {ex.Message}"); }
+            }
+            else
+            {
+                return (false, "pass either 'frames' (inline array) or 'sourceFilePath'.");
+            }
             return ImportFramesJsonCore(e, o, json);
         });
 
@@ -439,7 +574,13 @@ public partial class MainWindow : IAutomationHost
         {
             return FindEntry(path);
         }
-        return _currentEntry is { } e && _activeOwner is { } o ? (o, e) : null;
+        // The on-screen entry is only usable if it still belongs to a live archive - otherwise an
+        // edit would land on a detached copy that no save will ever write.
+        if (OwnerFor(null) is not { } o || _currentEntry is not { } e)
+        {
+            return null;
+        }
+        return ReferenceEquals(o.Archive.Find(e.Path), e) ? (o, e) : null;
     }
 
     // Shared shell for the entry-addressable frame tools: resolve the target (the entry at 'path', or
@@ -584,17 +725,25 @@ public partial class MainWindow : IAutomationHost
         return new ActionResult(false, $"nothing to delete at '{path}'.");
     });
 
-    public Task<ActionResult> SaveAsync(string? archivePath) => OnUiAsync(async () =>
+    public Task<SaveReport> SaveAsync(string? archivePath) => OnUiAsync<SaveReport>(async () =>
     {
         var owner = OwnerFor(archivePath);
         if (owner is null)
         {
-            return new ActionResult(false, "no archive open to save.");
+            return new SaveReport(false, "no archive open to save.", null);
         }
-        bool ok = await SaveArchiveAsync(owner);
-        return ok
-            ? new ActionResult(true, $"Saved {owner.BaseName}.")
-            : new ActionResult(false, $"save failed: {StatusText.Text}");
+        var outcome = await SaveArchiveAsync(owner);
+        if (outcome is null)
+        {
+            // Failed or busy: CleanHash was not touched, so the archive still reports dirty.
+            return new SaveReport(false, $"save failed: {StatusText.Text}", null);
+        }
+        int n = outcome.Written.Count;
+        int entries = owner.Archive.Count;
+        return new SaveReport(true,
+            outcome.ProofNote ?? $"Saved {owner.BaseName} durably: {entries} entries in {n} file{(n == 1 ? "" : "s")} swapped into place.",
+            outcome.Proof,
+            entries);
     });
 
     public Task<ActionResult> ExtractEntryAsync(string path, string destFile, string? format) => OnUi(() =>
@@ -691,7 +840,7 @@ public partial class MainWindow : IAutomationHost
         var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
 
         var archives = _open
-            .Select(o => new ArchiveInfo(o.Path, o.BaseName, IsDirty(o), o.Archive.Count, o.Archive.IsSpanned))
+            .Select(o => new ArchiveInfo(o.Path, o.BaseName, IsDirty(o), o.Archive.Count, o.Archive.IsSpanned, o.Saving))
             .ToList();
 
         EntryInfo? current = _currentEntry is null ? null : Describe(_currentEntry);
@@ -738,6 +887,17 @@ public partial class MainWindow : IAutomationHost
         }
         return new EntryInfo(e.Path, e.Type.ToString(), e.RawSize, e.StoredSize,
             Format.FlagLetters(e.OnDiskFlags), w, h, frames);
+    }
+
+    // Describe + the entry's whole frame table, for list_entries includeFrames:true. Reads the meta
+    // that is already resident (the frame table lives in the directory, so no payload is decoded) -
+    // that is what makes a one-call audit of every sheet in an archive cheap.
+    private static EntryInfo DescribeWithFrames(Entry e)
+    {
+        var info = Describe(e);
+        return e is { Type: EntryType.Spritesheet, Sheet: { } sheet }
+            ? info with { Frames = FrameTable(sheet) }
+            : info;
     }
 
     private ScreenshotResult CaptureWindows(string? target)
