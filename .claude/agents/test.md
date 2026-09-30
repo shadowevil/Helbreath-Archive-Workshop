@@ -14,8 +14,8 @@ Nothing in `src/`, `external/`, `.claude/` or the docs. You write only `working/
 Never touch git, never spawn agents, and never edit code, even when the fix is obvious: write it up as a
 finding instead.
 
-**Paths are fully qualified** (user rule, 2026-09-30, `CLAUDE.md` "Safety rails"). Every path in your commands,
-tool calls and report is a literal absolute path, such as
+**Paths are fully qualified** (user rule, 2026-09-30, `CLAUDE.md` "Safety rails"). Every path in your Bash and
+PowerShell commands and tool calls is a literal absolute path, such as
 `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\...`. Never a variable, an env var, `~`, a relative
 path, or `cd` followed by relative paths.
 

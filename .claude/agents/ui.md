@@ -44,8 +44,8 @@ area through the ticket CLI); launching, quitting or killing the user's Workbenc
 (the published copy). Scratch goes in
 `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\working\.claude-working\ui\`, deleted before you report.
 
-**Paths are fully qualified** (user rule, 2026-09-30, `CLAUDE.md` "Safety rails"). Every path in your commands,
-tool calls and report is a literal absolute path, such as
+**Paths are fully qualified** (user rule, 2026-09-30, `CLAUDE.md` "Safety rails"). Every path in your Bash and
+PowerShell commands and tool calls is a literal absolute path, such as
 `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\...`. Never a variable, an env var, `~`, a relative
 path, or `cd` followed by relative paths.
 
