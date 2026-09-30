@@ -95,6 +95,10 @@ python src/tools/tickets/serve.py --stop       stop the recorded server
 python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to stop
 ```
 
+- **Viewer ports live in 18000-19000, one per project** (user rule, 2026-09-30: every ticket system's viewer
+  port must be in the range 18000-19000, and no two projects may share one; relayed by the Helbreath
+  session and confirmed by the user). Known ports: Helbreath 18480, this project 18490. Moving ours means
+  picking a free port in the range and telling Ticket Master, which maintains the tool.
 - **Port 18490**, clear of the Workbench's own MCP servers (4000, verifier 4010) and the Helbreath
   ticket viewer (18480). The default bind is `0.0.0.0` so a phone on the same network can open
   it; it prints `http://127.0.0.1:18490/` and one `http://<LAN IPv4>:18490/` per private address, the
@@ -215,7 +219,8 @@ assets), the schema's structure, and the procedure in the `tickets` skill. Helbr
 upstream.
 
 - **We use the tool; we do not develop it.** Do not change the tool's code locally. A bug or a wanted change
-  goes to Ticket Master as a request (skill: "outgoing"), and we take its fix when it ships.
+  goes to Ticket Master as a request (skill: "Problems with the ticket tool itself"; the PM sends it), and we
+  take its fix when it ships.
 - **Its update tickets are filed like any request** (sect. 6): a new ticket on our board, and a reply with the
   id and path only. Tag them `tooling`, set `--owner project`, and start the summary with `Ticket Master:`.
 - **Applying its update is authorized work**, without a separate go-ahead from the user: taking its new

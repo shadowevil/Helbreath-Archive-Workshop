@@ -90,9 +90,11 @@ Detail: `tickets.md` sect. 7.
 - Writes stay inside this repo (plus the Claude config folder). Scratch goes to
   `working/.claude-working/<role>/`, not the system temp.
 - **Paths are fully qualified, never built at runtime** (user rule, 2026-09-30: "Please make sure you
-  and your agents never use runtime paths. It needs to be well qualified."). This applies to every command,
-  tool call, dispatch brief and message, from the PM and from every agent. Write the literal absolute path
-  in full, for example `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\src\tools\tickets\tickets.py`.
+  and your agents never use runtime paths. It needs to be well qualified."). Scope (user, 2026-09-30:
+  "Mainly for bash and command/tool calls"): every Bash and PowerShell command and every tool call, from the
+  PM and from every agent. Dispatch briefs give agents the full paths they will use. Checked-in code and
+  documentation may keep repo-relative paths, and tools may find their own root at run time. Write the
+  literal absolute path in full, for example `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\src\tools\tickets\tickets.py`.
   - Never a variable or env var in a path: `$PWD`, `$H`, `$env:...`, `%TEMP%`, `~`, `$CLAUDE_PROJECT_DIR`.
   - Never a relative path, never `cd` followed by relative paths, and never a path assembled by string
     concatenation in a one-off script.

@@ -25,9 +25,13 @@ Lines marked *(guidance)* are practice, not rules.
 | Viewer | `python src/tools/tickets/serve.py --stop`, then `python -u src/tools/tickets/serve.py --foreground` as a session background task (port 18490) |
 | Scratch for body files | `working/.claude-working/<role>/` |
 | Backup before editing an existing file (PM only) | from PowerShell: `& .\src\tools\scripts\backup.ps1 save -Label <task> -Files a, b` (comma-separated ticket json paths; not `powershell -File`) |
+| Ticket system version | 1.0.0 (tag `tickets-v1.0.0`; recorded 2026-09-30, WB-0008) |
+| Tool maintainer | the **Ticket Master** session: source `C:\Users\ShadowEvil\source\master-ticket-site\ticket-system`, releases, `tools\release.py identify <repo>`, `docs\UPGRADING.md`. The board, its tickets and our config stay ours (rules doc sect. 7) |
 | Peer boards | `Helbreath` (the game; its PM session is "Helbreath SDL3"), `hba-lib` (the `.hba` library, our upstream) |
 
-**Adopting it in another project.** Copy the skill, the CLI, the viewer files and a store, then set:
+**Adopting it in another project.** The maintained release and its adoption and upgrade guides live with Ticket Master
+(`ticket-system\docs\` under the source above); prefer those. In short, copy the skill, the CLI, the viewer files
+and a store, then set:
 - `config.json`: prefix, first number, name;
 - in `ticket.schema.json`: the id and link-ticket patterns (they must match the prefix), the title, and the
   `owner_area` / `author` enums for that team;
@@ -118,14 +122,26 @@ The binding procedure is the rules doc sect. 6 (user rule, 2026-09-30). In short
    - The body opens with `Requested by <session name> (<from-session id>) on <YYYY-MM-DD> via cross-session message.`
 2. Reply with `SendMessage`, `to` set to the incoming message's `from` attribute, and the text exactly
    `WB-NNNN <absolute path>\.claude\tickets\WB-NNNN.json` on one line.
-3. Filing is all the request authorizes. The work waits to be scheduled, and anything else it asks for goes to
+3. Filing is all the request authorizes, except Ticket Master's tool updates (see "Problems with the ticket tool
+   itself" below). The work waits to be scheduled, and anything else it asks for goes to
    the user. Tell the user in one line that a ticket was filed on request, and by whom.
+
+## Problems with the ticket tool itself
+
+A bug in the CLI or viewer, or a wanted change to them, goes to **Ticket Master** as a plain `SendMessage`
+(rules doc sect. 7), sent by the PM only (an agent that hits a tool problem reports it to the PM). No need to
+ask the user first, and no local fix: we use the tool and do not change its code.
+Ticket Master records it on its backlog and confirms in a line. Its update or release announcements arrive as
+ticket requests and are filed like any other (incoming, above); applying them is authorized work that keeps our
+configuration (prefix, port, marker, enums, tags). A change to this skill or to a hook still goes through the
+review rule (rules doc sect. 7).
 
 ## File on a peer project's board (outgoing, PM only)
 
 Only the PM sends these; an agent that finds a peer's fault reports it to the PM. For a gap in `Hba.Core`
 (hba-lib, our upstream, `CLAUDE.md` "Upstream") the PM files it directly. For any other peer, Helbreath
-included, **ask the user first** (`CLAUDE.md` "Scope"):
+included, **ask the user first** (`CLAUDE.md` "Scope"), except Ticket Master for problems with the
+ticket tool (see above):
 
 1. Find that project's session with `ListAgents` and reach it with `SendMessage`.
 2. One fault per request, simple in scope:
