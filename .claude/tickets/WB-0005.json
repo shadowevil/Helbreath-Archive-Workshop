@@ -1,0 +1,24 @@
+{
+  "id": "WB-0005",
+  "summary": "Keep the ticket viewer running when work resumes after a quiet period (rule + hook)",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "workflow",
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T15:15:04Z",
+  "updated": "2026-09-30T15:33:57Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "CLAUDE.md",
+      ".claude/docs/tickets.md"
+    ],
+    "tickets": []
+  },
+  "body": "User rule, 2026-09-30: \"Make sure that your ticket system is running anytime you detect a long period of no conversation and work is just starting\". The viewer is a session background task, so restarts, reboots or sleep can end it without anyone noticing, and the user follows tickets on their phone.\n\nRecorded in `CLAUDE.md` \"Tickets\" and `.claude/docs/tickets.md` sect. 4. The procedure: `GET http://127.0.0.1:18490/api/health` must return `\"service\": \"workbench-tickets\"`; if it doesn't, run `serve.py --stop` and restart it as a background task.\n\nMeasured at filing: the viewer was healthy (pid 26288, bind 0.0.0.0).\n\nThe hooks agent is classifying it now, expecting a UserPromptSubmit hook that checks health after a gap and reminds the model. The hook must never start the viewer itself. It is staged in `test/staging/claude-hooks-v2/`, log-only, with a read-only review before install.\n\n**Done when:** the rule is in the docs (done), the hook is reviewed, installed and self-tested from the live path, and the change is committed on `wb-02-hooks`.\n\n**Staged, 2026-09-30:** hooks agent built `ticket-viewer-running-after-gap` (UserPromptSubmit, class (c) partly checkable) in `test/staging/claude-hooks-v2/.claude/`.\n- Threshold: 30 min since the newest user or assistant transcript entry; the first prompt of a session counts.\n- Check: a loopback-only health probe with a 0.8 s deadline. On a miss it emits `additionalContext` with the restart commands. It never starts the viewer and never blocks.\n- New framework concept: an \"advisory\" rule kind that emits its reminder while log-only, with `config.MUTED` to silence one.\n- Measured: self-test 53 cases, 0 failures. Viewer-down wall time 0.95-1.13 s (budget 1.5 s, settings timeout 5 s). Replay over 1 transcript: 0 gaps of 30 min or more.\n\nScope: the agent suggested a global hook; PM ruling: project-only (per-project port, marker and restart text). Now under read-only review.\n\n**Review 1, 2026-09-30:** PASS WITH NITS. It cannot block, inject unexpected context, or print non-ASCII. The existing rule behaves identically: 13 payloads, same results. Worst wall time 1.46 s with a 60 MB transcript and a hung viewer. The proxy is ignored, redirects are not followed, and the prompt text is never logged.\n\nMust fix: a failed log write swallows the reminder (F1), and a hostile transcript line raises past the handlers (F2). Should fix: a lazy urllib import (about 95 ms saved on every hook), self-test guards on the rule kind and on prompt text in the log, and validating the rule kind against its action.\n\nReturned to the hooks agent; re-review follows.\n"
+}

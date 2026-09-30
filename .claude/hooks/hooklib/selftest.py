@@ -6,15 +6,22 @@ applied here, on the Call the self-test builds; production input has no way to s
 """
 
 import contextlib
+import io
+import json
 import ntpath
 import os
+import socket
+import subprocess
 import sys
 import time
+import types
+import urllib.request
 
-from . import calls, config, output, registry, runner
+from . import calls, config, output, probe, registry, runner, transcript
 
 REQUIRED = ("ID", "MESSAGE", "SOURCE", "CASES", "check")
 BUDGET_MS = 5.0          # average evaluate() time per case, all rules loaded
+WORST_CASE_MAX_S = 1.0   # an advisory rule that waits on the network must declare WORST_CASE_S <= this
 ADVERSARIAL_S = 0.5      # any single 200k-character input, per tool shape
 _N = 200000
 
@@ -75,6 +82,56 @@ def _record_fs():
             setattr(mod, name, orig)
 
 
+@contextlib.contextmanager
+def _no_network():
+    """Fail any attempt to open a connection or resolve a name while the block runs.
+
+    Yields a list; every attempt is appended (and raised as an OSError, so a rule that swallows
+    errors still leaves a record). The cases fake the health answer, so none may reach the wire.
+    """
+    seen = []
+
+    def deny(label):
+        def blocked(*args, **kwargs):
+            seen.append(label)
+            raise OSError("network blocked by the self-test: " + label)
+        return blocked
+
+    saved = []
+    targets = ((socket.socket, "connect"), (socket.socket, "connect_ex"),
+               (socket, "create_connection"), (socket, "getaddrinfo"),
+               (urllib.request, "urlopen"), (urllib.request.OpenerDirector, "open"))
+    for owner, name in targets:
+        saved.append((owner, name, getattr(owner, name)))
+        setattr(owner, name, deny(name))
+    try:
+        yield seen
+    finally:
+        for owner, name, orig in saved:
+            setattr(owner, name, orig)
+
+
+def _make_call(case):
+    """(payload, call, fixture) for a rule's case, with its fixture applied to the Call."""
+    tool, tool_input = case[1], case[2]
+    fixture = case[4] if len(case) > 4 and isinstance(case[4], dict) else {}
+    if tool == calls.PROMPT_EVENT:
+        # A prompt case is the event payload; it must fake the clock, transcript and health.
+        if "fake" not in fixture:
+            raise ValueError("prompt case without a fake fixture would touch the real world")
+        payload = dict(tool_input)
+        payload["hook_event_name"] = calls.PROMPT_EVENT
+    else:
+        payload = {"tool_name": tool, "tool_input": tool_input}
+    call = calls.classify(payload)
+    if "fake" in fixture:
+        call.fake = dict(fixture["fake"])
+    if fixture:
+        call.root = fixture.get("root", call.root)
+        call.fake_files = frozenset(fixture.get("files", ()))
+    return payload, call, fixture
+
+
 def _run_case(case):
     """Classify, apply the case's fixture (if any) to the Call, evaluate.
 
@@ -82,12 +139,7 @@ def _run_case(case):
     evaluating must be on the fixture root's drive (only realpath(root) may run); a call on a
     UNC / device / other-drive / POSIX path is a violation.
     """
-    tool, tool_input = case[1], case[2]
-    call = calls.classify({"tool_name": tool, "tool_input": tool_input})
-    fixture = case[4] if len(case) > 4 and isinstance(case[4], dict) else {}
-    if fixture:
-        call.root = fixture.get("root", call.root)
-        call.fake_files = frozenset(fixture.get("files", ()))
+    _payload, call, fixture = _make_call(case)
     if not fixture.get("no_fs"):
         return runner.evaluate_call(call), []
     drive = ntpath.normcase(ntpath.normpath(call.root))[:2]
@@ -124,10 +176,202 @@ def check_adversarial():
     return fails, worst
 
 
+def check_prompt_path(rules):
+    """Advisory rules: the hook's output for a prompt event. Never blocks, muted means silent,
+    ENFORCE cannot turn an advisory rule into a block. Nothing here can reach the network."""
+    fails = []
+    for rule in rules:
+        if not output.is_advisory(rule):
+            continue
+        if rule.ID in config.ENFORCE:
+            fails.append("%s: an advisory rule cannot be in ENFORCE" % rule.ID)
+        if getattr(rule, "WORST_CASE_S", 0) > WORST_CASE_MAX_S:
+            fails.append("%s: WORST_CASE_S %.2f is over the %.1f s budget" % (
+                rule.ID, rule.WORST_CASE_S, WORST_CASE_MAX_S))
+        firing = [c for c in rule.CASES if c[0]]
+        if not firing:
+            continue
+        hits, _bad = _run_case(firing[0])
+        hits = [(r, ev) for r, ev in hits if r is rule]
+        if not hits:
+            continue
+        buf = io.StringIO()
+        output.respond_prompt(hits, out=buf)
+        raw = buf.getvalue()
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            fails.append("%s: respond_prompt wrote invalid JSON" % rule.ID)
+            continue
+        spec = body.get("hookSpecificOutput") or {}
+        ctx = spec.get("additionalContext", "")
+        if set(body) != {"hookSpecificOutput"} or spec.get("hookEventName") != calls.PROMPT_EVENT:
+            fails.append("%s: respond_prompt output has unexpected keys %s" % (rule.ID, sorted(body)))
+        if not ctx or rule.ID not in ctx or not _ascii(raw):
+            fails.append("%s: respond_prompt context is empty, unlabelled or not ASCII" % rule.ID)
+        if any(k in body for k in ("decision", "reason", "continue", "stopReason")):
+            fails.append("%s: respond_prompt must not carry a blocking field" % rule.ID)
+        saved = config.MUTED
+        config.MUTED = frozenset([rule.ID])
+        try:
+            buf = io.StringIO()
+            output.respond_prompt(hits, out=buf)
+            if buf.getvalue():
+                fails.append("%s: a muted advisory rule still wrote context" % rule.ID)
+        finally:
+            config.MUTED = saved
+        saved = config.ENFORCE
+        config.ENFORCE = frozenset([rule.ID])
+        try:
+            buf = io.StringIO()
+            output.respond(hits, out=buf)
+            if buf.getvalue():
+                fails.append("%s: ENFORCE made an advisory rule deny a tool call" % rule.ID)
+        finally:
+            config.ENFORCE = saved
+    return fails
+
+
+@contextlib.contextmanager
+def _patched(owner, name, value):
+    saved = getattr(owner, name)
+    setattr(owner, name, value)
+    try:
+        yield
+    finally:
+        setattr(owner, name, saved)
+
+
+def _failing(exc):
+    def boom(*args, **kwargs):
+        raise exc
+    return boom
+
+
+def check_response_delivery(rules):
+    """A failing log write must never swallow the response (the reminder, or a deny in ENFORCE
+    mode), and the prompt text must never reach the log. Nothing is written to disk here."""
+    fails = []
+    canary = "PROMPT-CANARY-7f3a91c2"
+    for rule in rules:
+        firing = [c for c in getattr(rule, "CASES", ()) if c[0]]
+        if not firing:
+            continue
+        payload, call, _fixture = _make_call(firing[0])
+        advisory = output.is_advisory(rule)
+        failures = (("log write raises OSError", ("_append", _failing(OSError("disk full")))),
+                    ("log_hit raises", ("log_hit", _failing(RuntimeError("boom")))),
+                    ("logs path is a file", ("_append", _failing(NotADirectoryError("logs")))))
+        for label, (name, boom) in failures:
+            saved_enforce = config.ENFORCE
+            if not advisory:
+                config.ENFORCE = frozenset([rule.ID])
+            buf = io.StringIO()
+            recorded = []
+            try:
+                # log_error is patched too, so the self-test never writes to the real error log
+                with _patched(output, name, boom), _patched(output, "log_error",
+                                                            lambda root: recorded.append(root)):
+                    runner.process(payload, call=call, out=buf)
+            except Exception as exc:
+                fails.append("%s: process() raised %s when the %s" % (rule.ID, type(exc).__name__, label))
+            finally:
+                config.ENFORCE = saved_enforce
+            if name == "log_hit" and not recorded:
+                fails.append("%s: a failed log_hit was not recorded in the error log" % rule.ID)
+            got = buf.getvalue()
+            want = "additionalContext" if advisory else "permissionDecision"
+            if want not in got:
+                fails.append("%s: the response was lost when the %s (wanted %s, got %r)" % (
+                    rule.ID, label, want, got[:60]))
+        if advisory:
+            logged = []
+            payload2 = dict(payload)
+            payload2["prompt"] = canary + " " + str(payload.get("prompt", ""))
+            call2 = _make_call(firing[0])[1]
+            call2.prompt = payload2["prompt"]
+            with _patched(output, "_append", lambda path, line: logged.append(line)):
+                runner.process(payload2, call=call2, out=io.StringIO())
+            if not logged:
+                fails.append("%s: a hit was not logged" % rule.ID)
+            if any(canary in line for line in logged) or canary in json.dumps(
+                    output.logged_input(payload2)):
+                fails.append("%s: the prompt text reached the log" % rule.ID)
+    return fails
+
+
+def check_kinds(rules):
+    """Every rule under rules/prompt/ is advisory, and registry.validate rejects mismatches."""
+    fails = []
+    for rule in rules:
+        if getattr(rule, "HOME", "") == "prompt" and not output.is_advisory(rule):
+            fails.append("%s: every rule under rules/prompt/ must be KIND = 'advisory'" % rule.ID)
+        if "prompt" in rule.ACTIONS and not output.is_advisory(rule):
+            fails.append("%s: a rule on the prompt action must be advisory" % rule.ID)
+        if output.is_advisory(rule) and "prompt" not in rule.ACTIONS:
+            fails.append("%s: an advisory rule must have the prompt action" % rule.ID)
+    ns = types.SimpleNamespace
+    bad = (("block rule in prompt/", ns(KIND="block", ACTIONS=("prompt",)), "prompt"),
+           ("block rule by default in prompt/", ns(ACTIONS=("prompt",)), "prompt"),
+           ("block rule named prompt via its directory", ns(), "prompt"),
+           ("advisory rule with only a tool action", ns(KIND="advisory", ACTIONS=("message",)), "message"),
+           ("advisory rule in message/", ns(KIND="advisory"), "message"),
+           ("unknown KIND", ns(KIND="enforce", ACTIONS=("message",)), "message"),
+           ("prompt directory without the prompt action", ns(KIND="advisory", ACTIONS=("message",)), "prompt"))
+    for name, mod, action in bad:
+        if not registry.validate(mod, action):
+            fails.append("registry.validate accepted: " + name)
+    good = (("advisory prompt rule", ns(KIND="advisory", ACTIONS=("prompt",)), "prompt"),
+            ("advisory via its directory", ns(KIND="advisory"), "prompt"),
+            ("block message rule", ns(), "message"))
+    for name, mod, action in good:
+        problems = registry.validate(mod, action)
+        if problems:
+            fails.append("registry.validate rejected %s: %s" % (name, problems))
+    return fails
+
+
+def check_import_weight():
+    """The entry points must not import the HTTP stack just to load (about 95 ms): loading the
+    rules for a PreToolUse SendMessage, or a prompt inside the quiet threshold, never probes."""
+    code = ("import sys; sys.path.insert(0, %r); "
+            "from hooklib import runner, registry; registry.load_rules(); "
+            "print(','.join(m for m in ('urllib.request', 'http.client', 'ssl', 'socket') "
+            "if m in sys.modules))" % os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, timeout=20)
+    except Exception as exc:
+        return ["import weight: could not run the child process: %s" % type(exc).__name__]
+    heavy = result.stdout.decode("ascii", "replace").strip()
+    if result.returncode != 0:
+        return ["import weight: child failed: " + result.stderr.decode("ascii", "replace")[-200:]]
+    return ["import weight: loading the rules imported %s" % heavy] if heavy else []
+
+
+def check_prompt_adversarial(rules):
+    """A 1 MiB prompt and a hostile transcript through the prompt rules, all faked, each < 0.5 s."""
+    fails, worst = [], 0.0
+    shapes = (("huge prompt", "x" * (1 << 20), []), ("json-ish prompt", "{" * (1 << 19), ["{" * 1000]),
+              ("one huge line", "p", ['{"type":"user","a":"' + "x" * (1 << 20) + '"}']))
+    for name, prompt, lines in shapes:
+        payload = {"hook_event_name": calls.PROMPT_EVENT, "prompt": prompt, "session_id": "s"}
+        call = calls.classify(payload)
+        call.fake = {"now": 1.0e9, "health": "down", "lines": lines}
+        t0 = time.perf_counter()
+        runner.evaluate_call(call, rules)
+        dt = time.perf_counter() - t0
+        worst = max(worst, dt)
+        if dt > ADVERSARIAL_S:
+            fails.append("timing: prompt shape '%s' took %.2f s (budget %.1f s)" % (name, dt, ADVERSARIAL_S))
+    return fails, worst
+
+
 def run(out=None):
     out = out or sys.stdout
     rules, errors = registry.load_rules()
     fails = []
+    net_guard = contextlib.ExitStack()
+    net_seen = net_guard.enter_context(_no_network())
     for err in errors:
         fails.append("load: " + err)
     seen = set()
@@ -149,7 +393,11 @@ def run(out=None):
         for case in rule.CASES:
             must_fire, note = case[0], case[3]
             n_cases += 1
-            hits, fs_bad = _run_case(case)
+            try:
+                hits, fs_bad = _run_case(case)
+            except Exception as exc:  # a rule that raises is a failure, not a crashed self-test
+                fails.append("%s: case raised %s: %s" % (rule.ID, type(exc).__name__, case[3]))
+                continue
             fired = any(r is rule for r, _ev in hits)
             if fired != bool(must_fire):
                 fails.append("%s: %s case failed: %s" % (
@@ -167,11 +415,26 @@ def run(out=None):
     t0 = time.perf_counter()
     for rule in rules:
         for case in getattr(rule, "CASES", ()):
-            _run_case(case)
+            try:
+                _run_case(case)
+            except Exception:
+                pass  # already reported above
     avg = (time.perf_counter() - t0) * 1000.0 / max(n_cases, 1)
     if avg > BUDGET_MS:
         fails.append("speed: %.2f ms per call exceeds %.1f ms" % (avg, BUDGET_MS))
 
+    fails.extend(check_prompt_path(rules))
+    fails.extend(check_response_delivery(rules))
+    fails.extend(check_kinds(rules))
+    fails.extend(check_import_weight())
+    prompt_fails, prompt_worst = check_prompt_adversarial(rules)
+    fails.extend(prompt_fails)
+    net_guard.close()
+    if net_seen:
+        fails.append("network: a case tried to reach the network via %s" % ", ".join(sorted(set(net_seen))))
+
+    fails.extend("probe: " + f for f in probe.self_test())
+    fails.extend("transcript: " + f for f in transcript.self_test())
     fails.extend(output.check_redaction())
     adv_fails, worst = check_adversarial()
     fails.extend(adv_fails)
@@ -183,6 +446,9 @@ def run(out=None):
         "case(s), %d adversarial input(s) x %d shapes, %d failure(s)\n" % (
             len(rules), n_cases, n_nofs, len(output.REDACTION_CASES), len(ADVERSARIAL),
             len(list(_payloads(""))) + 1, len(fails)))
-    out.write("  %.3f ms/call avg; slowest adversarial %.3f s (%s); enforce set: %s\n" % (
-        avg, worst[0], worst[1], ", ".join(sorted(config.ENFORCE)) or "(empty, log-only)"))
+    out.write("  %.3f ms/call avg; slowest adversarial %.3f s (%s); slowest prompt shape %.3f s\n" % (
+        avg, worst[0], worst[1], prompt_worst))
+    out.write("  enforce set: %s; advisory rules muted: %s\n" % (
+        ", ".join(sorted(config.ENFORCE)) or "(empty, log-only)",
+        ", ".join(sorted(config.MUTED)) or "(none)"))
     return 1 if fails else 0

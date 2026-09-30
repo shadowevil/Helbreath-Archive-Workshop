@@ -3,6 +3,8 @@
 Split by concern:
   paths     - project root, hook dir, hit log, transcript dir
   calls     - normalises a hook payload into a Call and classifies its action(s)
+  transcript- when did the session last do anything (reads the JSONL from the end)
+  probe     - loopback-only HTTP health probe with a hard deadline
   registry  - discovers rule modules under rules/<action>/
   output    - hit log, redaction, the log-only / enforce decision
   config    - the enforce set and the kill switch

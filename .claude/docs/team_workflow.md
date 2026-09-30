@@ -95,6 +95,7 @@ Task: <the user's words, quoted and dated>. Tickets: <ids>. Read first: <files>.
 Contract: <tool name / args / result / MainWindow member>, if any.
 Order of work: <steps, highest value first>.
 Out of scope: <what another area or the user owns>.
+Paths: every path written as a literal absolute path (C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\...).
 Done when: <the check>.
 Report: files changed; numbers marked measured/derived; contracts; findings (filed as tickets, ids listed);
 dev-changelog bullets.

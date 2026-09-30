@@ -42,8 +42,14 @@ or behaves differently, stop and message `main`. Do not work around it.
 
 git; spawning agents; writing outside your paths (the one exception: filing or updating tickets in your
 area through the ticket CLI); launching, quitting or killing the user's Workbench
-(the published copy on 4000). Scratch goes in `working/.claude-working/automation/`, deleted before you
-report.
+(the published copy on 4000). Scratch goes in
+`C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\working\.claude-working\automation\`, deleted before
+you report.
+
+**Paths are fully qualified** (user rule, 2026-09-30, `CLAUDE.md` "Safety rails"). Every path in your commands,
+tool calls and report is a literal absolute path, such as
+`C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\...`. Never a variable, an env var, `~`, a relative
+path, or `cd` followed by relative paths.
 
 # Reporting
 

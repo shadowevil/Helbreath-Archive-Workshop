@@ -1,8 +1,10 @@
 # Project hook rules
 
-PreToolUse hooks for this project. Stdlib-only Python and **log-only by default**: a hit is
-appended to `.claude/hooks/logs/hits.jsonl` (gitignored), and the call goes ahead. A rule blocks
-only when its id is in `ENFORCE` in `hooklib/config.py`, which is empty.
+PreToolUse and UserPromptSubmit hooks for this project. Stdlib-only Python and **log-only by
+default**: a hit is appended to `.claude/hooks/logs/hits.jsonl` (gitignored), and the call goes
+ahead. A rule blocks only when its id is in `ENFORCE` in `hooklib/config.py`, which is empty.
+**Advisory rules** (below) are the one exception to "log-only": they never block, and they tell the
+model.
 
 ## Install
 
@@ -14,20 +16,22 @@ If you do it the other way round, the matcher fires before the script exists.
 Every command ends in `|| exit 0`, so a missing script or an unset `CLAUDE_PROJECT_DIR` can never
 exit with code 2. Exit code 2 would block every matched call. The hook shell is bash.
 
-Then run `python .claude/hooks/pre_message.py --self-test`.
+Then run `python .claude/hooks/pre_message.py --self-test` (either entry point runs the whole
+suite).
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `pre_message.py` | Thin entry point for the `SendMessage` matcher in `.claude/settings.json` |
-| `hooklib/` | Shared library, split by concern: `paths`, `calls`, `registry`, `output`, `config`, `runner`, `selftest` |
+| `pre_message.py` | Thin entry point for the `SendMessage` matcher (PreToolUse) in `.claude/settings.json` |
+| `prompt_submit.py` | Thin entry point for UserPromptSubmit (no matcher: it fires on every prompt) |
+| `hooklib/` | Shared library, split by concern: `paths`, `calls`, `registry`, `output`, `config`, `runner`, `selftest`, `transcript` (when the session last did anything), `probe` (loopback health probe) |
 | `rules/<action>/<rule>.py` | One module per rule: its `ID`, `MESSAGE`, `SOURCE`, `check(call)` and `CASES` |
 | `replay.py` | Runs past transcripts through the rules and counts hits |
 
-`hooklib/calls.py` sorts each call into actions. Today there is one: `message` (sending a message
-to another agent or session). A rule runs when one of its `ACTIONS` is present. `ACTIONS` defaults to
-the rule's directory.
+`hooklib/calls.py` sorts each call into actions. Today there are two: `message` (sending a message
+to another agent or session, PreToolUse) and `prompt` (the user submitted a prompt, UserPromptSubmit).
+A rule runs when one of its `ACTIONS` is present. `ACTIONS` defaults to the rule's directory.
 
 To add a rule:
 
@@ -36,6 +40,33 @@ To add a rule:
   point and a matcher.
 
 Only add a matcher for a tool that some rule checks, so no matched call starts a process for nothing.
+UserPromptSubmit has no matcher, so every prompt starts one process: keep prompt rules cheap, and
+put anything slow (the network) behind a cheap test, as `ticket-viewer-running-after-gap` does.
+
+### Advisory rules (`KIND = "advisory"`)
+
+For events where blocking makes no sense. A UserPromptSubmit hook must never block a prompt, so a
+prompt rule is always advisory.
+
+- **A hit is logged AND its text is added to the model's context** (`hookSpecificOutput.additionalContext`,
+  exit 0). That reminder is the rule's normal behaviour, not something switched on by `ENFORCE`.
+  **Why, instead of "log, and only remind when enforced":** a reminder that is only logged reaches nobody,
+  so the rule would do nothing until someone promoted it; and promoting it cannot mean "block",
+  because nothing may block a prompt. The cost of a false reminder is one extra paragraph of
+  context, and this rule only speaks when the viewer is genuinely down.
+- **Log-only for an advisory rule** is `MUTED` in `hooklib/config.py` (empty): a muted rule's hit is
+  logged with mode `muted` and nothing is sent to the model. Hit modes in the log: `log`, `enforce`
+  (block rules), `advise`, `muted` (advisory rules).
+- **Never blocks, by construction.** `respond_prompt` writes only `hookSpecificOutput`: no `decision`,
+  `reason` or `continue`. Every entry point ends in `sys.exit(0)` and the command ends in `|| exit 0`.
+  An advisory rule named in `ENFORCE` fails the self-test, and `respond()` ignores it.
+- **A failed log write never swallows the response.** `runner.process` wraps each `log_hit`, so a full
+  disk, a `logs` path that is a file, or a bug in logging still lets the reminder (or a deny in `ENFORCE`
+  mode) through. The failure goes to the error log, which is itself best effort.
+- **Kind and action must agree, checked when the rules load** (`registry.validate`): a rule on the
+  `prompt` action must be `advisory`, and an advisory rule must have the `prompt` action. A rule that
+  fails is not loaded and the self-test reports why.
+- The prompt text is never logged, only its length.
 
 **Self-test** (`python .claude/hooks/pre_message.py --self-test`). It runs every rule's cases. A case
 may carry a fixture `{"root": ..., "files": [...]}`, which the self-test applies to the Call it
@@ -46,9 +77,27 @@ That proves a UNC, device or foreign path from a message is never touched. It al
 - the log-redaction cases in `hooklib/output.py`;
 - a timing check: adversarial inputs of 200k characters up to 1 MiB, through every tool shape and
   `sanitize()`, each in under 0.5 s;
-- an average-speed budget of 5 ms per call.
+- an average-speed budget of 5 ms per call;
+- for prompt rules: every case fakes the clock, the transcript and the health answer (`Call.fake`; a
+  prompt case without one is refused), and **every case runs with the network blocked**: a socket
+  connect, `getaddrinfo` or `urlopen` fails the self-test. Plus a 1 MiB prompt and a hostile
+  transcript through the prompt rules, the advisory output checks (valid JSON, only
+  `hookSpecificOutput`, muted is silent, `ENFORCE` cannot deny, `WORST_CASE_S` at most 1.0 s), the
+  probe's own cases (up, unhealthy, other service, HTML, non-HTTP bytes, refused, reset, oversize, a hung
+  peer held to its deadline, non-loopback hosts refused) and the transcript reader (block edges at
+  every size from 1 byte up, the total-bytes cap, hostile lines, unusable paths);
+- **the response survives a failing log** (log write raises, `log_hit` raises, `logs` is a file) for an
+  advisory rule and for a block rule in `ENFORCE` mode, **the prompt text never reaches the log**, and
+  none of this writes to disk (`log_error` is patched too);
+- **kind and action agree**: every rule under `rules/prompt/` is advisory, and `registry.validate`
+  rejects each mismatch;
+- **import weight**: a child process loads the rules and must not have imported `urllib.request`,
+  `http.client`, `ssl` or `socket`.
 
-**Replay**: `python .claude/hooks/replay.py [--rule ID] [--all]`.
+**Replay**: `python .claude/hooks/replay.py [--rule ID] [--all]`. It also replays prompts (top-level
+session files): each prompt is fed to the prompt rules with the clock set to its own timestamp and the
+gap taken from the previous conversation entry, then reports the gap distribution and how many prompts
+would have triggered a check. The health answer is assumed down there, so the count is an upper bound.
 
 **Failure handling:**
 
@@ -133,3 +182,138 @@ That proves a UNC, device or foreign path from a message is never touched. It al
     nothing to measure.
   - **Ready to enforce?** No. There is no real data. Enforcing would also only ever block a
     malformed reply, which is cheap to resend, so log-only is the right mode for a long while.
+
+---
+
+## ticket-viewer-running-after-gap
+
+- **Rule:** the ticket viewer must be running when work starts again after a long quiet period.
+- **Source:** user rule, 2026-09-30: "Make sure that your ticket system is running anytime you detect
+  a long period of no conversation and work is just starting". Recorded in `CLAUDE.md` "## Tickets" and
+  `.claude/docs/tickets.md` sect. 4 "Check it again when work resumes after a long quiet period".
+- **Class:** (c) partly checkable. Noticing the situation and checking are hookable, so the model no
+  longer has to remember to. Fixing it is not: the viewer runs as a visible background task of the
+  session, which only the model can start, so the hook reminds and never starts anything.
+- **Event:** UserPromptSubmit, entry point `prompt_submit.py`, advisory (see above: it adds context and
+  never blocks).
+- **Checked, in this order (cheap first):**
+  1. **The gap.** Now minus the newest `user` or `assistant` entry of the session's own transcript
+     (`transcript_path` from the hook input), read from the END of the file in blocks of 256 KB, then 1
+     MiB, 4 MiB, up to **8 MiB in total**: each byte is read and scanned once, and a line that straddles a
+     block edge is carried into the next block. If the newest 8 MiB hold no conversation entry, the gap
+     is unknown and the check goes ahead. Tool results count as activity. Side-chain (sub-agent)
+     entries, attachments, queue operations and titles do not. A line that does not parse, has the
+     wrong shape (for example `"message": "oops"`) or nests deep enough to raise `RecursionError` is
+     skipped, and any other failure (a NUL in the path, a read error) makes the transcript unreadable,
+     i.e. the gap is unknown. Nothing in a transcript can make the hook lose its reminder. Claude Code documents that
+     the current prompt is not yet in the transcript; as a guard, a newest entry that is this very prompt
+     and was written within 5 s is skipped. No state file is used: the transcript already is the record,
+     it survives a resume, and the hook has no side effects beyond its log.
+  2. **New sessions and unknowns count as "work starting".** A transcript with no conversation entry yet
+     (the first prompt), and a missing, unreadable or absent `transcript_path` (gap unknown), both go on
+     to the health check. The check costs a few milliseconds when the viewer is up.
+  3. **Health.** Only after a long gap: `GET http://127.0.0.1:18490/api/health`. Up means HTTP 2xx and a
+     JSON object with `"service": "workbench-tickets"` (the marker test `serve.py` applies to itself).
+     Our marker on a non-2xx status (an HTTP 500 from the viewer itself) is **unhealthy**: ours, in
+     trouble. Anything else that answers, including a body without the marker and bytes that are not
+     HTTP at all (a bad status line), is **foreign**. No answer, a refusal or a reset is **down**.
+     Loopback only (any other
+     host is refused in code), no system proxy, no redirects, at most 4 KB read, and a hard wall-clock
+     deadline of 0.8 s for the whole probe (a worker thread, so a peer that trickles bytes cannot stretch
+     it). `serve.py` itself allows 1.5 s; 0.8 s keeps the hook under the 1 s budget.
+  4. **Hit** = long gap AND the viewer is not up: down, unhealthy, or something else answers on the port.
+     The hit is logged (mode `advise`) and the model is told: the viewer is down, with the restart commands
+     from `tickets.md` sect. 4 (`serve.py --stop`, then `python -u src/tools/tickets/serve.py --foreground`
+     as a background task, then confirm `/api/health`). For a port held by something else it says to tell
+     the user instead, since `serve.py` refuses to start there.
+- **Threshold: 30 minutes** (`GAP_THRESHOLD_S` in the rule module, `30 * 60`). Why:
+  - An active conversation pauses for seconds to minutes. In the project's only transcript as of
+    2026-09-30 (30 prompts), the median gap before a prompt is 144 s and the largest 1132 s (19 min),
+    so 30 minutes is above everything seen in live work. The prompts that follow long gaps (a
+    restart, a reboot, sleep, lunch) are the ones where a background task has been lost.
+  - The cost is asymmetric: the probe is silent and quick when the viewer is up, so a lower threshold
+    mostly adds probes. It is not lower because a dead viewer costs about a second per prompt, and a
+    viewer the user stopped on purpose would be nagged about after every pause longer than the
+    threshold. 15 minutes would have fired once in the transcript above; 60 would have missed nothing.
+    The number is a judgement from one transcript: re-run `replay.py` once more sessions exist.
+- **Timing, as of 2026-09-30:** an ordinary prompt reads the transcript tail (under 1 ms on the 2.8 MB
+  transcript) and does no network. **Import weight:** urllib is imported only when a probe really runs,
+  so loading the rules takes about 45 ms instead of about 130 ms; a PreToolUse `SendMessage` and every
+  prompt inside the threshold save the difference (about 85 ms).
+  **Big transcripts:** the review measured 1.4 to 1.5 s for the first reader, which re-read growing
+  chunks from the end and so scanned up to 21.25 MiB (256 KB + 1 + 4 + 16 MiB) for one transcript. The
+  reader now reads each byte once and stops at 8 MiB. On a 30 MiB synthetic file with no conversation
+  entry in it, the scan itself takes 0.02 s for 200 KB lines and 0.12 to 0.15 s in the worst shape found
+  (8 MiB of 150-byte `user` lines that must each be parsed and rejected); the whole hook takes the same
+  0.23 to 0.26 s as with a small transcript when the viewer is up. The 1.4 to 1.5 s figure could not
+  be reproduced against the new reader, so treat 0.15 s as the measured worst case and the review's
+  figure as the old reader's on its input. Viewer up after a gap: about the bare process start. Viewer down:
+  about the 0.8 s deadline on top, because on Windows a refused loopback connection does not fail at
+  once. Whole-hook wall clock in a subprocess with the viewer down, hung or trickling: 0.90 to 1.13 s
+  (bare process start alone is 0.3 to 0.4 s here), under the 1.5 s budget. `settings.json` caps the hook
+  at 5 s (the default is 30 s) so nothing can stall a prompt for long.
+- **Not hookable:**
+  - Starting the viewer: only the model can start a session background task (the hook may not).
+  - Whether the model then restarts it, and as a background task rather than detached.
+  - A viewer that dies in the middle of a busy session: no gap, no check.
+  - Whether "work is just starting" after a gap: a prompt after a long gap is the proxy.
+- **Known limits:**
+  - Only prompts fire it. A prompt that Claude Code does not send through UserPromptSubmit (if
+    task-notification or peer messages skip it) is not checked. The next user prompt catches it.
+  - A viewer slower than 0.8 s to answer reads as down (a reminder that is wrong but harmless).
+  - A session left open overnight looks the same as one resumed a week later, and both fire.
+- **Design edges, accepted and documented (not bugs):**
+  - Every prompt starts a process (there is no UserPromptSubmit matcher): about 0.2 to 0.4 s of bare
+    Python start here, paid by the existing hook style too.
+  - A dead viewer costs about one second per triggering prompt, since a refused loopback connection takes
+    nearly the whole deadline on Windows. It is paid once per long gap, and only while the viewer is down.
+  - The probe thread is a daemon and may outlive a timed-out probe until the process exits; it cannot
+    keep the hook alive.
+  - A transcript entry with a timestamp in the future (clock skew) counts as recent activity, so it
+    suppresses the check until the clock catches up.
+  - The "this prompt is already recorded" guard skips the newest entry only if it is this exact prompt
+    text written within 5 s; a prompt sent twice in 5 s after a long gap could be seen as activity once.
+  - Task-notification and peer prompts are replayed as prompts but may not reach UserPromptSubmit in
+    practice; the rule only ever sees what Claude Code sends it.
+  - The 30-minute threshold comes from one transcript.
+- **Better fit?** A SessionStart hook would check at startup without needing a prompt, but it cannot see a
+  gap inside a session, and the first UserPromptSubmit already covers a new session. Not added.
+- **Id:** `ticket-viewer-running-after-gap`
+  - **Module:** `rules/prompt/ticket_viewer_after_gap.py`
+  - **ACTIONS:** `prompt`; **KIND:** `advisory`
+  - **Mode:** advise (adds context, never blocks); `MUTED` makes it log-only
+  - **Entry point:** `prompt_submit.py`; **Matcher:** none (UserPromptSubmit has none)
+- **Scope:** project hook. The port (`HEALTH_PORT`), marker (`SERVICE_MARKER`), paths and threshold are the
+  rule's own constants, and the library (`transcript`, `probe`) is generic. **This could be a global hook,
+  because** the mechanism (gap detection, a loopback health check, `additionalContext`) is not specific to
+  this project, and the Helbreath project runs its own ticket viewer (port 18480). A global version would
+  need a per-project config file (port, marker, restart text) and the user's approval for a global hook.
+  Not built; suggested only.
+- **Measurements, as of 2026-09-30** (re-run the self-test and `replay.py` for current numbers):
+  - **Self-test:** every case passes; 29 cases for this rule with the clock, transcript and health answer
+    faked and the network blocked. Must-fire: 45 min and 30 min 1 s of quiet with the viewer down, another
+    service on the port, an unhealthy viewer, a new session (empty, or bookkeeping entries only), an
+    unreadable transcript (a NUL in the path, a path that does not exist), a recent side-chain entry, a
+    recent bookkeeping entry, this prompt already recorded, garbled lines, 100k nested brackets, an old
+    entry with a string or null `message`. Must-not-fire: viewer up, 5 min, 29 min 59 s, a recent tool
+    result, the same prompt text 20 min ago, a future timestamp, a recent entry with a string `message`, a
+    recent entry after a `RecursionError` line, a non-prompt tool call.
+  - **Mutation checks** (each fails the self-test): threshold 10 and 60 min, ignoring a healthy viewer, the
+    rule in `ENFORCE`, a 1.5 s worst case, no `try` around `log_hit`, `_scan` catching only `ValueError`,
+    `last_activity` catching only `OSError`, `_prompt_text` assuming a dict, urllib imported at module
+    load, the prompt text in the log, `registry.validate` accepting everything, a prompt rule with
+    `KIND = "block"`, a non-HTTP answer read as down, an HTTP 500 with our marker read as up, and the
+    byte cap removed. A real probe inside the network guard is caught.
+  - **End to end** (subprocess, real sockets on loopback, a synthetic transcript): viewer up after a 3 h gap
+    is silent; down, another service, our marker on HTTP 500 (unhealthy), HTTP 500 without the marker,
+    non-HTTP bytes, a server that accepts and never answers, a trickling server, a missing transcript, an
+    empty path and a NUL in the path all print one JSON line with `additionalContext`, exit 0, and log a hit
+    of mode `advise` with only the prompt length. With `logs` a regular file, the reminder is still
+    delivered. 100k nested brackets and `"message": "oops"` in the transcript do not lose it either.
+  - **Replay:** 1 top-level transcript, 30 prompts (14 human, 14 task-notification, 2 peer). Gaps of 5 min or
+    more: 6; 15 min: 1; 30 min: 0; 60 min: 0. **1 prompt would have triggered a check** (the first prompt of
+    the session), and with the viewer up it would have been silent.
+  - **Ready to enforce?** Nothing to enforce: it cannot block, and it is already live in its normal mode once
+    installed. Whether it should **stay advisory**: yes. Its reminder is useful exactly when the viewer is
+    down, the false-positive cost is one paragraph, and the replay has too little data to tune the threshold.
+    Revisit the threshold after a week of real hits in `logs/hits.jsonl`.

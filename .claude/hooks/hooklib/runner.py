@@ -24,9 +24,32 @@ def evaluate_call(call, rules=None):
 
 
 def evaluate(payload, rules=None):
-    """(call, [(rule, evidence), ...]) for one PreToolUse payload. Never logs."""
+    """(call, [(rule, evidence), ...]) for one hook payload. Never logs."""
     call = calls.classify(payload)
     return call, evaluate_call(call, rules)
+
+
+def process(payload, call=None, out=None):
+    """Evaluate one hook payload, log its hits and write the response.
+
+    A failing log write must never swallow the response: a reminder, or a deny in ENFORCE mode,
+    is still delivered, and the failure goes to the error log (which is itself best effort).
+    `call` lets the self-test pass a Call it has faked; production passes only the payload.
+    """
+    call = call or calls.classify(payload)
+    hits = evaluate_call(call)
+    if not hits:
+        return
+    root = call.root
+    for rule, evidence in hits:
+        try:
+            output.log_hit(root, payload, rule, evidence)
+        except Exception:
+            output.log_error(root)
+    if payload.get("hook_event_name") == calls.PROMPT_EVENT:
+        output.respond_prompt(hits, out=out)
+    else:
+        output.respond(hits, out=out)
 
 
 def main(argv=None):
@@ -41,12 +64,7 @@ def main(argv=None):
         raw = sys.stdin.buffer.read().decode("utf-8", "replace")
         payload = json.loads(raw) if raw.strip() else {}
         if isinstance(payload, dict):
-            _call, hits = evaluate(payload)
-            if hits:
-                root = paths.project_root(payload)
-                for rule, evidence in hits:
-                    output.log_hit(root, payload, rule, evidence)
-                output.respond(hits)
+            process(payload)
     except Exception:
         # Fail open: record the error and let the tool call through.
         output.log_error(paths.project_root(payload if isinstance(payload, dict) else None))

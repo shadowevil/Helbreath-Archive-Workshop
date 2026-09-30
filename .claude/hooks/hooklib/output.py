@@ -121,13 +121,31 @@ def _append(path, line):
         fh.write(line + "\n")
 
 
+def is_advisory(rule):
+    return getattr(rule, "KIND", "block") == "advisory"
+
+
+def mode_of(rule):
+    if is_advisory(rule):
+        return "muted" if rule.ID in config.MUTED else "advise"
+    return "enforce" if rule.ID in config.ENFORCE else "log"
+
+
+def logged_input(payload):
+    """What of the payload goes in the log. A prompt is never logged, only its size."""
+    if payload.get("hook_event_name") == "UserPromptSubmit":
+        prompt = payload.get("prompt")
+        return {"event": "UserPromptSubmit", "prompt_chars": len(prompt) if isinstance(prompt, str) else 0}
+    return sanitize(payload.get("tool_input"))
+
+
 def log_hit(root, payload, rule, evidence):
-    raw = json.dumps(sanitize(payload.get("tool_input")), ensure_ascii=True)
+    raw = json.dumps(logged_input(payload), ensure_ascii=True)
     record = {
         "ts": _now(),
         "rule": rule.ID,
-        "mode": "enforce" if rule.ID in config.ENFORCE else "log",
-        "tool": payload.get("tool_name"),
+        "mode": mode_of(rule),
+        "tool": payload.get("tool_name") or payload.get("hook_event_name"),
         "session": payload.get("session_id"),
         "evidence": ascii_safe(redact(str(evidence)[:MAX_FIELD]))[:300],
         "input": raw[:600],
@@ -142,9 +160,24 @@ def log_error(root):
         pass
 
 
+def respond_prompt(hits, out=None):
+    """UserPromptSubmit: hand advisory messages to the model as added context. Never blocks:
+    there is no decision, no reason and no non-zero exit, only hookSpecificOutput."""
+    lines = []
+    for rule, evidence in hits:
+        if is_advisory(rule) and rule.ID not in config.MUTED:
+            lines.append("[%s] %s" % (rule.ID, rule.advice(evidence) if hasattr(rule, "advice")
+                                      else "%s (%s)" % (rule.MESSAGE, evidence)))
+    if not lines:
+        return
+    body = {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit",
+                                   "additionalContext": ascii_safe("\n".join(lines))}}
+    (out or sys.stdout).write(json.dumps(body, ensure_ascii=True) + "\n")
+
+
 def respond(hits, out=None):
     """Print the hook decision. Log-only hits print nothing; enforced hits deny the call."""
-    enforced = [(r, ev) for r, ev in hits if r.ID in config.ENFORCE]
+    enforced = [(r, ev) for r, ev in hits if r.ID in config.ENFORCE and not is_advisory(r)]
     if not enforced:
         return
     reason = " | ".join("[%s] %s" % (r.ID, r.MESSAGE) for r, _ev in enforced)

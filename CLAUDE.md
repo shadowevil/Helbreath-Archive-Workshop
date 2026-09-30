@@ -60,7 +60,15 @@ from the portable doc, they win.
 
 Findings and work are tickets: `.claude/tickets/WB-NNNN.json`, edited only through
 `python src/tools/tickets/tickets.py`. The read-only viewer runs as a visible background task of the
-session. **Start it at the start of any work request.** **Status tracks the work**: `in_progress` at
+session. **Start it at the start of any work request**, and **whenever work starts again after a long
+quiet period**:
+
+> "Make sure that your ticket system is running anytime you detect a long period of no conversation and
+> work is just starting" (user rule, 2026-09-30)
+
+Check it with `GET http://127.0.0.1:18490/api/health`, which must answer `"service": "workbench-tickets"`, and
+restart it as a background task if it doesn't answer. A quiet period ends a session's background tasks
+more often than it seems (restarts, reboots, sleep). **Status tracks the work**: `in_progress` at
 dispatch, `blocked` with the reason, `done` with evidence, `wont_do` with the reason. How to file and
 update tickets: [.claude/docs/tickets.md](.claude/docs/tickets.md).
 
@@ -69,10 +77,26 @@ cross-session message is filed as a **new** ticket, and the only reply is the ti
 absolute path to its JSON file. Filing is all it authorizes: the work waits to be scheduled like any
 other. Procedure: `tickets.md` sect. 6.
 
+**The board is ours; Ticket Master maintains the tool** (user, 2026-09-30: "Our ticket system is still ours.
+The ticket master is just the maintainer of the source code and versioning and changes. We just use the
+board."). Our tickets and store config are ours. The ticket tool's code (`src/tools/tickets/**`) and the
+skill's procedure are maintained by the Ticket Master session, and we don't change them locally. Its update
+tickets are filed like any request, and applying its update is authorized work. Our config (prefix, port,
+marker, enums, tags) is kept, and skill and hook changes are still reviewed. Anything else goes to the user.
+Detail: `tickets.md` sect. 7.
+
 ## Safety rails
 
 - Writes stay inside this repo (plus the Claude config folder). Scratch goes to
   `working/.claude-working/<role>/`, not the system temp.
+- **Paths are fully qualified, never built at runtime** (user rule, 2026-09-30: "Please make sure you
+  and your agents never use runtime paths. It needs to be well qualified."). This applies to every command,
+  tool call, dispatch brief and message, from the PM and from every agent. Write the literal absolute path
+  in full, for example `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\src\tools\tickets\tickets.py`.
+  - Never a variable or env var in a path: `$PWD`, `$H`, `$env:...`, `%TEMP%`, `~`, `$CLAUDE_PROJECT_DIR`.
+  - Never a relative path, never `cd` followed by relative paths, and never a path assembled by string
+    concatenation in a one-off script.
+  - Scratch and backup paths are spelled out in full as well.
 - **Deletes name literal absolute paths.** No variables, no recursion, and a wildcard only in the last
   segment.
 - **Never kill a process you did not start**, and never kill the Workbench at all. Close it with the MCP

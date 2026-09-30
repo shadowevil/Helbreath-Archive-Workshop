@@ -1,7 +1,8 @@
-"""Normalise a PreToolUse payload into a Call and classify the action(s) it performs.
+"""Normalise a hook payload into a Call and classify the action(s) it performs.
 
 Actions (each maps to a directory under rules/):
-  message - sends a message to another agent or session (SendMessage)
+  message - sends a message to another agent or session (SendMessage, a PreToolUse tool call)
+  prompt  - the user submitted a prompt (the UserPromptSubmit event, no tool involved)
 A call can carry several actions; a rule runs when any of its ACTIONS is present. A new kind of
 action is a new branch in classify() plus a rules/<action>/ directory.
 
@@ -12,11 +13,13 @@ project root or fake file existence (the self-test does that on the Call it buil
 from . import paths
 
 MESSAGE_TOOLS = ("SendMessage",)
+PROMPT_EVENT = "UserPromptSubmit"
 MAX_TEXT = 1 << 20  # inspect at most 1 MiB of any one field
 
 
 class Call(object):
-    __slots__ = ("tool", "input", "actions", "to", "message", "root", "fake_files")
+    __slots__ = ("tool", "input", "actions", "to", "message", "root", "fake_files",
+                 "event", "prompt", "session", "transcript", "fake")
 
     def __init__(self, tool, tool_input):
         self.tool = tool or ""
@@ -26,6 +29,14 @@ class Call(object):
         self.message = ""
         self.root = ""
         self.fake_files = None  # set only by the self-test: paths (relative to root) that exist
+        self.event = ""         # hook_event_name, e.g. UserPromptSubmit ("" for the tool tests)
+        self.prompt = ""        # the submitted prompt text (prompt action)
+        self.session = ""       # session_id
+        self.transcript = ""    # transcript_path: the session's JSONL file
+        # Set only by the self-test and replay, never from a payload: {"now": epoch,
+        # "health": "up"|"down"|"foreign", "lines": [JSONL], "last_activity": epoch|None}.
+        # A rule that would touch the clock, the network or a file uses it instead when present.
+        self.fake = None
 
 
 def _text(value):
@@ -37,6 +48,13 @@ def classify(payload):
     call = Call(tool, payload.get("tool_input"))
     inp = call.input
     call.root = paths.project_root(payload)
+
+    call.event = _text(payload.get("hook_event_name"))
+    if call.event == PROMPT_EVENT:
+        call.prompt = _text(payload.get("prompt"))
+        call.session = _text(payload.get("session_id"))
+        call.transcript = _text(payload.get("transcript_path"))
+        call.actions.add("prompt")
 
     if tool in MESSAGE_TOOLS:
         call.to = _text(inp.get("to"))
