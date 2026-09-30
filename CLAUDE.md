@@ -16,6 +16,7 @@ from the portable doc, they win.
   **not ours to edit** (see "Upstream").
 - `src/tools/tickets/` — ticket CLI and viewer. `src/tools/scripts/backup.ps1` — pre-change backups.
 - `.claude/` — `agents/` (standing briefs), `docs/` (workflow docs), `tickets/` (the ticket store),
+  `skills/` (project skills), `hooks/` + `settings.json` (log-only hook rules, `hooks/RULES.md`),
   `.backups/` (gitignored backup sets).
 - `working/.claude-working/<role>/` — gitignored per-role scratch, deleted before each report.
 - `test/` — gitignored local fixtures (sample archives).

@@ -1,0 +1,46 @@
+"""Normalise a PreToolUse payload into a Call and classify the action(s) it performs.
+
+Actions (each maps to a directory under rules/):
+  message - sends a message to another agent or session (SendMessage)
+A call can carry several actions; a rule runs when any of its ACTIONS is present. A new kind of
+action is a new branch in classify() plus a rules/<action>/ directory.
+
+Production input only ever fills a Call from the payload; nothing in the payload can set the
+project root or fake file existence (the self-test does that on the Call it builds).
+"""
+
+from . import paths
+
+MESSAGE_TOOLS = ("SendMessage",)
+MAX_TEXT = 1 << 20  # inspect at most 1 MiB of any one field
+
+
+class Call(object):
+    __slots__ = ("tool", "input", "actions", "to", "message", "root", "fake_files")
+
+    def __init__(self, tool, tool_input):
+        self.tool = tool or ""
+        self.input = tool_input if isinstance(tool_input, dict) else {}
+        self.actions = set()
+        self.to = ""
+        self.message = ""
+        self.root = ""
+        self.fake_files = None  # set only by the self-test: paths (relative to root) that exist
+
+
+def _text(value):
+    return str(value)[:MAX_TEXT] if value else ""
+
+
+def classify(payload):
+    tool = payload.get("tool_name") or ""
+    call = Call(tool, payload.get("tool_input"))
+    inp = call.input
+    call.root = paths.project_root(payload)
+
+    if tool in MESSAGE_TOOLS:
+        call.to = _text(inp.get("to"))
+        call.message = _text(inp.get("message"))
+        if call.message:
+            call.actions.add("message")
+    return call

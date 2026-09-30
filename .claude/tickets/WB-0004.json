@@ -1,7 +1,7 @@
 {
   "id": "WB-0004",
   "summary": "Adopt Helbreath's tickets skill (and re-port the config.json-driven CLI)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -12,14 +12,16 @@
   ],
   "author": "pm",
   "created": "2026-09-30T14:37:42Z",
-  "updated": "2026-09-30T14:37:42Z",
+  "updated": "2026-09-30T14:42:38Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "07b8bdb"
+    ],
     "files": [
       "src/tools/tickets/tickets.py",
       ".claude/tickets/config.json"
     ],
     "tickets": []
   },
-  "body": "The user asked (2026-09-30: \"Please adopt this skill for your ticket system\") for Helbreath's `.claude/skills/tickets/SKILL.md`.\n\nThe skill relies on CLI features added to Helbreath's `tickets.py` at 09:28, after our port (08:54): the id prefix, first number and store name read from `.claude/tickets/config.json`, and `set --append-body-file`. Re-ported: our `tickets.py` is now Helbreath's current version with WB defaults and the docstring examples adapted; `.claude/tickets/config.json` added (`WB-`, 1, \"HBA Workbench\"). Measured: `validate` OK on 3 tickets, `show 3` resolves WB-0003, `--append-body-file` present.\n\nThe Helbreath PM (session \"Helbreath SDL3\") sent adoption notes: a distinct viewer port and service marker (we already use 18490 and `workbench-tickets`), our own prefix in config.json, and schema id/link patterns matching it (already `WB-`).\n\nSkill adapted and staged at `test/staging/skills/tickets/SKILL.md`: Settings for this repo, peers Helbreath and hba-lib, an incoming-request section pointing at `tickets.md` sect. 6, and an outgoing section for peer boards. It is under read-only review.\n\n**Done when:** the review passes, the skill is installed at `.claude/skills/tickets/SKILL.md` and listed in CLAUDE.md's reading index, and the set is committed on `wb-02-hooks`.\n"
+  "body": "The user asked (2026-09-30: \"Please adopt this skill for your ticket system\") for Helbreath's `.claude/skills/tickets/SKILL.md`.\n\nThe skill relies on CLI features added to Helbreath's `tickets.py` at 09:28, after our port (08:54): the id prefix, first number and store name read from `.claude/tickets/config.json`, and `set --append-body-file`. Re-ported: our `tickets.py` is now Helbreath's current version with WB defaults and the docstring examples adapted; `.claude/tickets/config.json` added (`WB-`, 1, \"HBA Workbench\"). Measured: `validate` OK on 3 tickets, `show 3` resolves WB-0003, `--append-body-file` present.\n\nThe Helbreath PM (session \"Helbreath SDL3\") sent adoption notes: a distinct viewer port and service marker (we already use 18490 and `workbench-tickets`), our own prefix in config.json, and schema id/link patterns matching it (already `WB-`).\n\nSkill adapted and staged at `test/staging/skills/tickets/SKILL.md`: Settings for this repo, peers Helbreath and hba-lib, an incoming-request section pointing at `tickets.md` sect. 6, and an outgoing section for peer boards. It is under read-only review.\n\n**Done when:** the review passes, the skill is installed at `.claude/skills/tickets/SKILL.md` and listed in CLAUDE.md's reading index, and the set is committed on `wb-02-hooks`.\n\n**Closed, 2026-09-30:** the skill was installed at `.claude/skills/tickets/SKILL.md` after three read-only review passes (PASS WITH NITS each; all findings fixed or settled in the binding docs) and committed on `wb-02-hooks` as 07b8bdb. Verified: the reviewer exercised every CLI command and flag the skill names on a scratch copy of the store, and they all worked. `validate` OK on 4 tickets. This close uses the skill's own `--append-body-file` flow.\n"
 }
