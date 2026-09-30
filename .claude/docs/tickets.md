@@ -215,7 +215,8 @@ assets), the schema's structure, and the procedure in the `tickets` skill. Helbr
 upstream.
 
 - **We use the tool; we do not develop it.** Do not change the tool's code locally. A bug or a wanted change
-  goes to Ticket Master as a request (skill: "outgoing"), and we take its fix when it ships.
+  goes to Ticket Master as a request (skill: "Problems with the ticket tool itself"; the PM sends it), and we
+  take its fix when it ships.
 - **Its update tickets are filed like any request** (sect. 6): a new ticket on our board, and a reply with the
   id and path only. Tag them `tooling`, set `--owner project`, and start the summary with `Ticket Master:`.
 - **Applying its update is authorized work**, without a separate go-ahead from the user: taking its new
