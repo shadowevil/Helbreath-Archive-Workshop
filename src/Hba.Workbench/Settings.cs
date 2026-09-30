@@ -24,7 +24,7 @@ public sealed class Settings
     // survives a restart; the token is generated once on first enable and kept so the `claude mcp
     // add` command stays valid across launches (it is a local-loopback secret).
     public string IntegrationMode { get; set; } = "Off"; // Off | Observe | Full
-    public int IntegrationPort { get; set; } = 8787;
+    public int IntegrationPort { get; set; } = 4000;
     public string IntegrationToken { get; set; } = "";
 
     private static string FilePath => Path.Combine(AppContext.BaseDirectory, "settings.json");

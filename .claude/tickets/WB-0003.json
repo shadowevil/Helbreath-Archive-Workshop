@@ -1,0 +1,21 @@
+{
+  "id": "WB-0003",
+  "summary": "Hook: log-only kanban-board-retired rule (stage, review, install)",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "workflow",
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T13:58:08Z",
+  "updated": "2026-09-30T14:06:40Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User rule 2026-09-30 (\"We will no longer use the kanban board...\") classified by the hooks agent as partly checkable: board contacts (shell/PowerShell/web/browser to :8787/:8788, HB_* env, X-Agent-Id) and reads of `akb.token` are caught; scripts run by name are not.\n\nStaged at `test/staging/claude-hooks/.claude/` as rule `kanban-board-retired` (rules/network/), LOG-ONLY. Measured: self-test 52/52; replay 86 calls, 2 hits (both pre-rule board calls), 0 false positives; ~125 ms per hook call.\n\n**Done when:** the read-only review passes, the hook is installed into `.claude/hooks/` + `.claude/settings.json`, and the self-test passes from the live path. Enforcement stays the user's call.\n\n\nReview 1 (read-only, 2026-09-30): PASS WITH NITS. Two medium findings block install: (1) a missing hook path or unset CLAUDE_PROJECT_DIR exits 2, which would block matched calls; (2) the token redaction runs after JSON escaping, so several token forms land unmasked in hits.jsonl. The lows are a quadratic userinfo regex, loopback spellings (127.1, hex, decimal, v4-mapped), command substitution inside text segments, and uncovered Grep/javascript_tool/Monitor paths. All returned to the hooks agent for fixing; a second review follows before install.\n"
+}

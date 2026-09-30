@@ -19,7 +19,7 @@ URL**, and **Copy bearer token**.
 **Register with the agent** (once) — either:
 
 ```bash
-claude mcp add --transport http hba-workbench http://127.0.0.1:8787/mcp \
+claude mcp add --transport http hba-workbench http://127.0.0.1:4000/mcp \
   --header "Authorization: Bearer <TOKEN>"
 ```
 
@@ -30,14 +30,14 @@ or add to the project's `.mcp.json`:
   "mcpServers": {
     "hba-workbench": {
       "type": "http",
-      "url": "http://127.0.0.1:8787/mcp",
+      "url": "http://127.0.0.1:4000/mcp",
       "headers": { "Authorization": "Bearer <TOKEN>" }
     }
   }
 }
 ```
 
-Default port is `8787` (configurable); the token is per-install, stored next to the exe. Once
+Default port is `4000` (configurable); the token is per-install, stored next to the exe. Once
 registered, the agent auto-connects whenever the app is up.
 
 **Launch from the agent** — start the app with the server already on (and optionally open a file):
@@ -54,8 +54,8 @@ window instead of spawning a duplicate.
 (alongside the client bridge `helbreath-client`) with the real token, so nothing more to configure. On
 this machine:
 - Exe (its OWN repo, not Helbreath):
-  `C:\Users\ShadowEvil\source\repos4\hba-workshop\src\Hba.Workbench\bin\publish\helbreath_archive_workbench.exe`
-- Endpoint `http://127.0.0.1:8787/mcp`; port + token live in `bin/publish/settings.json`
+  `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\src\Hba.Workbench\bin\publish\helbreath_archive_workbench.exe`
+- Endpoint `http://127.0.0.1:4000/mcp`; port + token live in `bin/publish/settings.json`
   (`IntegrationPort` / `IntegrationToken`) and are re-printed on every `--mcp` launch.
 - **The server only listens while the app is running, launched PROPERLY.** `settings.json` persists
   `IntegrationMode: Off`, so a `--mcp` launch (which forces integration on for that run) is required each
