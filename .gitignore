@@ -16,3 +16,16 @@ external/
 
 # Local test fixtures + scratch (sample .hba archives, images, logs) - not app source.
 test/
+
+# API tokens for the services an agent drives (the Helbreath Kanban board, ...). Live
+# credentials: per-machine, issued to one account, and never committed.
+tokens/
+
+# Per-role agent scratch (deleted before each report) and pre-change backup sets.
+working/
+.claude/.backups/
+# Ticket viewer runtime state (pid file + log).
+build/tickets/
+
+# Python bytecode (ticket tools, hooks).
+__pycache__/

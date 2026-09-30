@@ -1,0 +1,25 @@
+{
+  "id": "WB-0002",
+  "summary": "external/hba-lib junction pointed at a deleted path (repos4); build broken",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "build",
+    "upstream"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T13:58:08Z",
+  "updated": "2026-09-30T14:19:26Z",
+  "links": {
+    "commits": [
+      "9292cf0"
+    ],
+    "files": [
+      "README.md"
+    ],
+    "tickets": []
+  },
+  "body": "`external/hba-lib` was a junction to `C:\\Users\\ShadowEvil\\source\\repos4\\hba-lib`, which no longer exists (hba-lib now lives at `Helbreath-SDL\\hba-lib`), so `Hba.Core.csproj` could not resolve and `Workshop.sln` could not build. `hba-workbench-mcp.md` also cited the old `repos4\\hba-workshop` exe path.\n\nFixed 2026-09-30: junction recreated to `C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\hba-lib`; guide exe path corrected.\n\nVerified (measured): `dotnet build Workshop.sln` -> Build succeeded, 0 warnings, 0 errors (14.6 s).\n"
+}
