@@ -8,7 +8,7 @@ the user can see them. **Chat is still where a finding is reported; the ticket i
 `tickets` project skill (`.claude/skills/tickets/SKILL.md`) is the procedure for reading, filing, updating and
 closing; this doc holds the rules it follows. Where they differ, this doc wins.
 
-Ticket system version: **1.2.0** (Ticket Master's release, taken whole; WB-0011). Our section numbers predate the
+Ticket system version: **1.2.1** (Ticket Master's release, taken whole; WB-0012). Our section numbers predate the
 release template and are ours to keep: its sect. 5a is our sect. 6, its sect. 6 our sect. 7, its sect. 7 our
 sect. 8. The skill names the sections it relies on, and its Settings "Rules doc" row maps each name to our number.
 

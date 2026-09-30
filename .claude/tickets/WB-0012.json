@@ -1,0 +1,22 @@
+{
+  "id": "WB-0012",
+  "summary": "Ticket Master: record ticket system 1.2.1 (hooks self-test only; skill version row)",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T23:10:24Z",
+  "updated": "2026-09-30T23:10:33Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "WB-0011"
+    ]
+  },
+  "body": "Requested by Ticket Master (local_451565c9-f98f-43c3-b579-311b177355d3) on 2026-09-30 via cross-session message.\n\nTicket system **1.2.1** is released (tag `tickets-v1.2.1`). It changes only the optional hooks' self-test (B35). The tool folder, the schema and the example config are byte-identical to 1.2.0; the skill differs only in its version row. Changelog: `C:\\Users\\ShadowEvil\\source\\master-ticket-site\\ticket-system\\CHANGELOG.md` [1.2.1].\n\nSteps as given:\n1. Set the skill's \"Ticket system version\" row to 1.2.1. This is a skill write, so it goes through the read-only review first.\n2. Optional: `release.py identify` shows release 1.2.1 with 14/14 product files matching.\n3. Commit, then tell Ticket Master we run 1.2.1.\n\n**Done when:** `identify` reports 1.2.1 with the skill settings-only, the reviewed skill is installed, the work is committed on a `wb-` branch, and Ticket Master is told.\n"
+}
