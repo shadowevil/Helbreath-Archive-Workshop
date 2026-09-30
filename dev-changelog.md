@@ -6,7 +6,7 @@
 - `tickets` project skill at `.claude/skills/tickets/SKILL.md`, adopted from Helbreath and adapted: Settings for this repo, incoming ticket requests (`tickets.md` sect. 6), outgoing requests PM-only (hba-lib directly, other peers after asking the user); reviewed read-only in three passes before install (WB-0004).
 - `.claude/tickets/config.json` (prefix `WB-`, first number 1, store name) read by the CLI.
 - Project hook framework `.claude/hooks/` + `.claude/settings.json`: thin entry point per matcher, `hooklib/` by concern, one module per rule grouped by action, `--self-test`, `replay.py`, gitignored `logs/`; fails open (`|| exit 0`), ASCII-only, log-only (empty enforce set) (WB-0003).
-- Hook rule `ticket-request-reply-format` (`rules/message/`, SendMessage): a cross-session reply must be exactly `WB-NNNN <abs path>\.claude	ickets\WB-NNNN.json`, the file existing; message paths are gated lexically before any filesystem access. Four read-only review rounds; self-test 32 cases, replay 0 hits.
+- Hook rule `ticket-request-reply-format` (`rules/message/`, SendMessage): a cross-session reply must be exactly `WB-NNNN <abs path>\.claude\tickets\WB-NNNN.json`, the file existing; message paths are gated lexically before any filesystem access. Four read-only review rounds; self-test 32 cases, replay 0 hits.
 
 **Changed**
 - `src/tools/tickets/tickets.py` re-ported from Helbreath's current CLI: id prefix, first number and store name come from `config.json`; adds `set --append-body-file`.
