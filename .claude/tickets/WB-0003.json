@@ -1,7 +1,7 @@
 {
   "id": "WB-0003",
   "summary": "Hooks: stage, review and install the project hook framework (ticket-request reply rule)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,11 +11,13 @@
   ],
   "author": "pm",
   "created": "2026-09-30T13:58:08Z",
-  "updated": "2026-09-30T14:23:09Z",
+  "updated": "2026-09-30T14:44:33Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "378b2fc"
+    ],
     "files": [],
     "tickets": []
   },
-  "body": "Set up the project's Claude Code hook framework (`.claude/hooks/`, `.claude/settings.json`) under the global review rule: staged in `test/staging/claude-hooks/`, reviewed by a separate read-only agent, installed LOG-ONLY; enforcement stays the user's call.\n\nRules:\n- `ticket-request-reply-format` (from `tickets.md` sect. 6, user rule 2026-09-30): a SendMessage reply to a cross-session requester must be exactly `WB-NNNN <absolute path>\\.claude\\tickets\\WB-NNNN.json`, the id matching the file, inside this project's store, and the file must already exist. Class (c) partly checkable: recognising a request, \"file as new\" and \"filing is not doing\" are judgment. Self-test 13 cases pass; replay 0 hits (no cross-session replies yet).\n\nHistory: an earlier rule was dropped on 2026-09-30 when the service it guarded was removed from the workflow; its review findings on the shared framework (exit-2 on a missing hook path, redaction after JSON escaping, unbounded regexes, stdin decoding, log rotation) were fixed before it was dropped.\n\n**Done when:** the stripped stage passes a read-only review, is installed into `.claude/hooks/` + `.claude/settings.json` (hooks first, settings second), and the self-test passes from the live path.\n"
+  "body": "Set up the project's Claude Code hook framework (`.claude/hooks/`, `.claude/settings.json`) under the global review rule: staged in `test/staging/claude-hooks/`, reviewed by a separate read-only agent, installed LOG-ONLY; enforcement stays the user's call.\n\nRules:\n- `ticket-request-reply-format` (from `tickets.md` sect. 6, user rule 2026-09-30): a SendMessage reply to a cross-session requester must be exactly `WB-NNNN <absolute path>\\.claude\\tickets\\WB-NNNN.json`, the id matching the file, inside this project's store, and the file must already exist. Class (c) partly checkable: recognising a request, \"file as new\" and \"filing is not doing\" are judgment. Self-test 13 cases pass; replay 0 hits (no cross-session replies yet).\n\nHistory: an earlier rule was dropped on 2026-09-30 when the service it guarded was removed from the workflow; its review findings on the shared framework (exit-2 on a missing hook path, redaction after JSON escaping, unbounded regexes, stdin decoding, log rotation) were fixed before it was dropped.\n\n**Done when:** the stripped stage passes a read-only review, is installed into `.claude/hooks/` + `.claude/settings.json` (hooks first, settings second), and the self-test passes from the live path.\n\n**Closed, 2026-09-30:** installed and committed on `wb-02-hooks` as 378b2fc (`.claude/hooks/` first, then `.claude/settings.json`). Final read-only review (round 4): PASS WITH NITS, \"install it as is\". Across 20 path spellings, a message path causes zero filesystem calls. Every failure mode exits 0 with empty stdout. Replay: 0 hits. Verified from the live path: `pre_message.py --self-test` gave 32 cases and 0 failures, a correct WB-0001 reply logs nothing, and a non-cross-session message logs nothing.\n\nOptional follow-ups the reviewer left: give `output.sanitize` a total character budget, since input that breaks the tool schema with more than 256 large keys can exceed the 10 s timeout and lose a hit line; widen the self-test's no-filesystem assertion to same-drive calls; and have the RULES.md known limit say \"8.3 or junction\". Enforcement stays the user's call.\n"
 }
