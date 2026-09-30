@@ -8,8 +8,9 @@ the user can see them. **Chat is still where a finding is reported; the ticket i
 `tickets` project skill (`.claude/skills/tickets/SKILL.md`) is the procedure for reading, filing, updating and
 closing; this doc holds the rules it follows. Where they differ, this doc wins.
 
-Ticket system version: **1.1.0** (Ticket Master's release, taken whole; WB-0010). Our section numbers predate the
-release template: its sect. 5a is our sect. 6, its sect. 6 our sect. 7, its sect. 7 our sect. 8.
+Ticket system version: **1.2.0** (Ticket Master's release, taken whole; WB-0011). Our section numbers predate the
+release template and are ours to keep: its sect. 5a is our sect. 6, its sect. 6 our sect. 7, its sect. 7 our
+sect. 8. The skill names the sections it relies on, and its Settings "Rules doc" row maps each name to our number.
 
 Contents: 1. where tickets live - 2. the fields - 3. filing and updating (the CLI) - 4. the viewer -
 5. rules - 6. ticket requests from other agents (exchanging issues with peer boards) - 7. the ticket system
@@ -26,7 +27,7 @@ itself: Ticket Master - 8. what is not built
 | `src/tools/tickets/tickets.py` | the CLI: the only way tickets are created and edited |
 | `src/tools/tickets/serve.py` | the read-only viewer service (section 4) |
 | `src/tools/tickets/{index.html,app.js,style.css,manifest.webmanifest,icons/}` | the viewer page; no build step. `index.html` and `manifest.webmanifest` are templates `serve.py` fills from `config.json`; never hand-edit them |
-| `src/tools/tickets/make_icons.py` | bakes the three icons from `icon_text` (stdlib only) |
+| `src/tools/tickets/make_icons.py` | bakes the three icons from `icon_text` on `icon_color` (stdlib only) |
 | `src/tools/tickets/lib/marked/`, `src/tools/tickets/lib/dompurify/` | the vendored markdown renderer and sanitiser the page loads, each with its `LICENSE` and `refresh.md`; `lib/README.md` is our own note on them |
 | `.claude/hooks/tickets/` | the optional ticket-system hooks (section 7); **not installed** here. Our own project hooks live in `.claude/hooks/` (`RULES.md`) |
 | `build/tickets/` | the viewer's pid file and log; machine-local, git-ignored |
@@ -45,7 +46,8 @@ visible changed in the upgrade:
 | `theme_key` | `wb-tickets-theme` (browser storage key for the theme) | `viewer_service` + `-theme` |
 | `server_version` | `wb-tickets` (the HTTP `Server` header) | `viewer_service` |
 | `icon_text` | absent: `WB` | `id_prefix` without the hyphen, first 3 characters |
-| `tool_dir` | absent (read only by the optional hooks) | `tools/tickets`, then `src/tools/tickets` |
+| `icon_color` | absent: `#007acc` (the icons' background, `#rrggbb`; a bad value stops the CLI, the viewer and `make_icons.py` with an error naming the key) | `#007acc` (Visual Studio blue) |
+| `tool_dir` | absent (the tool folder, relative to the repo root; the optional hooks guard it and Ticket Master's `release.py identify` compares it) | the hooks: `tools/tickets`, then `src/tools/tickets`; `identify`: `src/tools/tickets`, then `tools/tickets` |
 
 Files are UTF-8, pretty-printed (2 spaces), LF, in a fixed field order - the CLI writes them that way, so
 every ticket diffs alike. They are tracked in git like any doc.
@@ -180,8 +182,8 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
   are at least 44 px; nothing scrolls sideways at 360 px - a wide table or code block scrolls inside its own
   box.
 - **Add to Home Screen** (iOS Safari, Android Chrome) opens it full screen with its own icon and `short_name`
-  (WB Tickets). The icons are baked by `python src/tools/tickets/make_icons.py` from `icon_text` (stdlib,
-  reports its cost).
+  (WB Tickets). The icons are baked by `python src/tools/tickets/make_icons.py` from `icon_text`, on the
+  `icon_color` background (stdlib, reports its cost).
 - **No offline mode, by design.** A service worker only registers on a secure context (localhost or HTTPS);
   over the LAN URL it would not, and the project does not run HTTPS or certificates for this. Out of reach of
   the PC, the page does not load.

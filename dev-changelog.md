@@ -1,3 +1,16 @@
+## Upgrade the ticket system to 1.2.0 (branch wb-05-ticket-system-1.2.0)
+
+### Project
+
+**Changed**
+- Ticket tool (`src/tools/tickets/`) replaced whole with Ticket Master's 1.2.0 (WB-0011). It ships our two notes: B29, the skill's trigger phrases, and B30, section names mapped by the Settings row. It also adds an optional `icon_color` (ours stays the default `#007acc`; icons byte-identical), `identify` reading `tool_dir`, and stricter value checks.
+- `.claude/docs/tickets.md`: `icon_color` and `tool_dir` rows, the icon wording, and a note that our section numbers are mapped by the skill's Rules doc row.
+- `tickets` skill: 1.2.0 text taken whole with our Settings rows, the version row 1.2.0, and the Rules doc row mapping peer exchange = sect. 6 and ticket-system = sect. 7. One read-only review: PASS.
+- `.gitattributes`: LF for the ticket tool, skill, hooks and tickets, and binary for the icons (B33).
+- Verified: title and `/api/health` marker unchanged; `validate` OK (11 tickets); `release.py identify` gives 1.2.0 with 14/14 product files matching and the skill settings-only.
+
+Summary: Project runs ticket system 1.2.0; the board looks and answers as before, and the skill triggers on more plain requests. (2026-09-30)
+
 ## Upgrade the ticket system to 1.1.0 (branch wb-04-ticket-system-1.1.0)
 
 ### Project
