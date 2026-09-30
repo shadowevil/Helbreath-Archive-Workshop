@@ -1,3 +1,13 @@
+## Record ticket system 1.2.1 (branch wb-06-ticket-system-1.2.1)
+
+### Project
+
+**Changed**
+- `tickets` skill: the version row is set to 1.2.1 (WB-0012). The release changes only the optional hooks' self-test (B35), which we don't install, so nothing else was copied. One read-only review: PASS. `.claude/docs/tickets.md` gets the same version line.
+- Verified: `release.py identify` gives 1.2.1 with 14/14 product files matching and the skill settings-only.
+
+Summary: Project records ticket system 1.2.1; nothing visible changes. (2026-09-30)
+
 ## Upgrade the ticket system to 1.2.0 (branch wb-05-ticket-system-1.2.0)
 
 ### Project
