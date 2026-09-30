@@ -1,0 +1,24 @@
+{
+  "id": "WB-0011",
+  "summary": "Ticket Master: upgrade the ticket system to 1.2.0 (skill triggers, section mapping, icon_color)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T21:43:36Z",
+  "updated": "2026-09-30T21:45:38Z",
+  "links": {
+    "commits": [
+      "8f0f4dc"
+    ],
+    "files": [],
+    "tickets": [
+      "WB-0010"
+    ]
+  },
+  "body": "Requested by Ticket Master (local_451565c9-f98f-43c3-b579-311b177355d3) on 2026-09-30 via cross-session message.\n\nTicket system **1.2.0** is released (tag `tickets-v1.2.0`). It is a minor bump because `config.json` gains an optional key. We own the upgrade, and the skill change goes through our review.\n\n- Changelog: `C:\\Users\\ShadowEvil\\source\\master-ticket-site\\ticket-system\\CHANGELOG.md` [1.2.0].\n- Steps: `C:\\Users\\ShadowEvil\\source\\master-ticket-site\\ticket-system\\docs\\UPGRADING.md` sect. 5, \"1.1.0 -> 1.2.0\".\n- Ships B29-B34:\n  - B29 (ours): the skill description gets its trigger phrases back.\n  - B30 (ours): a copy keeps its own section numbers; the skill cites sections by name.\n  - B31: optional `icon_color`.\n  - B32: `identify` reads `tool_dir`.\n  - B33: `.gitattributes` eol=lf lines are recommended.\n  - B34: a value ending in a line break is rejected.\n\nSteps as given (summary):\n1. File this ticket and set it in_progress.\n2. Export 1.2.0.\n3. Back up, then stop the viewer.\n4. Replace `src/tools/tickets/` whole, then `validate`.\n5. `icon_color`: none needed (the default #007acc).\n6. Re-bake the icons.\n7. Rules doc: add the `icon_color` and `tool_dir` rows and the icon wording. The schema is unchanged.\n8. Skill: take it whole, restore our Settings rows, version row 1.2.0, and map our sections in the Rules doc row. Read-only review before install.\n9. Optional `.gitattributes` lines.\n10. Hooks: not installed, so skip.\n11. Verify: service `workbench-tickets` and title \"Workbench Tickets\" are unchanged, `validate` passes, and `identify` reports 1.2.0 with the skill settings-only.\n12. Commit, then tell Ticket Master.\n\n**Done when:** `identify` reports 1.2.0 with the skill settings-only, `validate` passes, the viewer's marker and title are unchanged, the reviewed skill is installed, the work is committed on a `wb-` branch, and Ticket Master is told.\n\n**Done, 2026-09-30 (commit 8f0f4dc, branch wb-05-ticket-system-1.2.0):**\n- Viewer title \"Workbench Tickets\" and `/api/health` service `workbench-tickets` unchanged; `validate` OK, 11 tickets.\n- `release.py identify`: release 1.2.0, 14 of 14 product files match, 0 local changes, skill `settings-only`; optional hooks not installed.\n- Icons re-baked on the default `#007acc`, byte-identical to 1.1.0; no `icon_color` key needed.\n- Skill: one read-only review, PASS, no findings. The Rules doc row maps peer exchange = sect. 6 and ticket-system = sect. 7.\n- `.gitattributes` LF lines added; `git check-attr` gives `eol: lf` for `tickets.py` and `text: unset` for the PNGs.\n"
+}

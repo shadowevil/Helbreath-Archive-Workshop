@@ -61,3 +61,14 @@
 #*.PDF   diff=astextplain
 #*.rtf   diff=astextplain
 #*.RTF   diff=astextplain
+
+###############################################################################
+# Ticket system (Ticket Master's release; UPGRADING.md sect. 5 step 9, B33):
+# keep the tool, skill and tickets LF so they match the release byte for byte.
+# The icons line must stay after the src/tools/tickets/** line.
+###############################################################################
+src/tools/tickets/** text eol=lf
+src/tools/tickets/icons/*.png binary
+.claude/skills/tickets/** text eol=lf
+.claude/hooks/tickets/** text eol=lf
+.claude/tickets/*.json text eol=lf
