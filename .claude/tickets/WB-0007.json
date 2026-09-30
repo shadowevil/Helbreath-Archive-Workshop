@@ -1,0 +1,21 @@
+{
+  "id": "WB-0007",
+  "summary": "Global write_guard: per-rule enforcement, blocking W2 (non-literal delete paths) only",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling",
+    "workflow"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T15:58:01Z",
+  "updated": "2026-09-30T15:58:01Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User, 2026-09-30: \"yes, stage step 1\" (enforce the global `write_guard.py` W2 check only).\n\nMeasured from `C:\\Users\\ShadowEvil\\.claude\\hooks\\write_guard_hits.jsonl`, log-only since 2026-09-28T17:03:\n| rule | hits | read of a sample |\n|---|---|---|\n| W2 (delete target not a literal path) | 475 | 12 of 12 sampled were true positives (`rm $D/x`, `Remove-Item $d`) |\n| W3 (write outside allowed roots) | 148 | mixed: `/tmp`, `../` are real; `rm -> /*` looks like a code comment in a heredoc (parser false positive) |\n| W3-unresolved | 1,096 | never denies, by design |\n| W4 (hook/skill write without review stamp) | 21 | reviewers never write stamps; would block every install |\n\nThe only switch today is `--log-only`, all or nothing. Step 1 adds a per-rule enforce list and blocks W2 only. W3 stays log-only until its parser misread is fixed, and W4 stays log-only until reviewers write stamps.\n\nStaged at `C:\\Users\\ShadowEvil\\.claude\\staging\\write_guard-w2-enforce\\` by a hooks agent. Read-only review follows, then the user's approval, because this is a global hook.\n\n**Done when:** the review passes, the user approves, `--enforce=W2` is live in `C:\\Users\\ShadowEvil\\.claude\\settings.json`, and the self-test passes from the live path.\n"
+}

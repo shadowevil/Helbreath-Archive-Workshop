@@ -1,28 +1,23 @@
-## Adopt the ticketed multi-agent workflow and move the MCP server to port 4000 (branch wb-01-workflow)
-
-### Automation
-
-**Changed**
-- Default `IntegrationPort` moved 8787 -> 4000 (`Settings.cs`), clear of the kanban service; `hba-workbench-mcp.md` updated to match (register command, `.mcp.json` sample, default-port note).
-
-**Fixed**
-- `hba-workbench-mcp.md`: the install's exe path pointed at the retired `repos4\hba-workshop` checkout; it now names `Helbreath-SDL\hba-workshop\...\bin\publish\helbreath_archive_workbench.exe`.
+## Remove the retired board, adopt the tickets skill, and add the project hook framework with its first two rules (branch wb-02-hooks)
 
 ### Project
 
-**Fixed**
-- `external/hba-lib` junction re-targeted from the deleted `repos4\hba-lib` to `Helbreath-SDL\hba-lib`; `Workshop.sln` builds again (0 warnings, 0 errors) (WB-0002).
-- README's dependency section described a git submodule and `.gitmodules` that do not exist; it now documents the local junction.
-
 **Added**
-- Portable multi-agent workflow adopted (WB-0001): `CLAUDE.md` rewritten (team, git/backup/changelog rules, safety rails, reading index); `.claude/docs/{team_workflow,tickets,changelog_format,portable_workflow}.md`; standing briefs `.claude/agents/{ui,automation,test}.md` with the `ui` <-> `automation` contract; `test` verifies on its own Debug-build copy on port 4010.
-- Ticket store `.claude/tickets/` (`WB-` ids, schema, tags) with CLI `src/tools/tickets/tickets.py` and read-only LAN viewer `serve.py` on port 18490, ported from Helbreath; marked 18.0.14 and DOMPurify 3.4.16 vendored in `src/tools/tickets/lib/` with licences, pins and sha256 provenance.
-- `src/tools/scripts/backup.ps1` pre-change backup sets in `.claude/.backups/`.
-- Ticket requests from other agents are accepted: filed as a new ticket, reply is the id plus the absolute JSON path (`tickets.md` sect. 6).
-- Two changelogs, `dev-changelog.md` and `user-changelog.md`.
+- `tickets` project skill at `.claude/skills/tickets/SKILL.md`, adopted from Helbreath and adapted: Settings for this repo, incoming ticket requests (`tickets.md` sect. 6), outgoing requests PM-only (hba-lib directly, other peers after asking the user); reviewed read-only in three passes before install (WB-0004).
+- `.claude/tickets/config.json` (prefix `WB-`, first number 1, store name) read by the CLI.
+- Project hook framework `.claude/hooks/` + `.claude/settings.json`: thin entry point per event, `hooklib/` by concern, one module per rule grouped by action, `--self-test`, `replay.py`, gitignored `logs/`; fails open (`|| exit 0`), ASCII-only, log-only (empty enforce set) (WB-0003).
+- Hook rule `ticket-request-reply-format` (`rules/message/`, PreToolUse SendMessage): a cross-session reply must be exactly `WB-NNNN <abs path>\.claude\tickets\WB-NNNN.json`, the file existing; message paths are gated lexically before any filesystem access. Four read-only review rounds.
+- Hook rule `ticket-viewer-running-after-gap` (`rules/prompt/`, UserPromptSubmit): after a 30-minute gap, or on a session's first prompt, it probes `127.0.0.1:18490/api/health` (loopback only, 0.8 s deadline) and, if the viewer is down, unhealthy or foreign, adds a restart reminder as `additionalContext`. It never starts the viewer and never blocks. Adds the "advisory" rule kind, `config.MUTED`, `hooklib/probe.py` and `hooklib/transcript.py` (tail reader, 8 MiB cap), and load-time kind/action validation. Self-test 61 cases; two read-only reviews (WB-0005).
+- Rules recorded in `CLAUDE.md` and `tickets.md`:
+  - check and restart the ticket viewer when work resumes after a quiet period (sect. 4);
+  - the board is ours, while Ticket Master maintains the ticket tool's code and its updates are authorized work (sect. 7);
+  - every path in commands, tool calls, briefs and messages is a literal absolute path (Safety rails, and all three agent briefs).
 
 **Changed**
-- The Agentic Kanban board is retired for this project (user rule, 2026-09-30); the ticket store replaces it.
-- `.gitignore`: `tokens/`, `working/`, `.claude/.backups/`, `build/tickets/`, `__pycache__/`.
+- `src/tools/tickets/tickets.py` re-ported from Helbreath's current CLI: id prefix, first number and store name come from `config.json`; adds `set --append-body-file`.
+- Ticket writes are the one shared write: every role files tickets (any owner) through the CLI; `ui`/`automation` also update tickets in their area; `test` files new tickets only and never changes one. Recorded in `CLAUDE.md`, `team_workflow.md`, `tickets.md` sect. 5 and all three agent briefs (briefs previously said "ticket drafts").
 
-Summary: Automation moves the MCP default port to 4000 and fixes the guide's exe path; Project repairs the hba-lib junction and adopts the ticketed multi-agent workflow (docs, agent briefs, ticket store and viewer, backups, changelogs). (2026-09-30)
+**Removed**
+- Every reference to the retired external task board: the CLAUDE.md section and port note, the automation brief's port rule, the viewer's port comment in `serve.py` and `tickets.md`, the `.gitignore` comment, and WB-0001's opening line; WB-0003 repurposed to the hook framework.
+
+Summary: Project removes the retired board's references, adopts the reviewed `tickets` skill with a config-driven CLI, records the viewer-after-idle, Ticket Master and qualified-paths rules, and installs a log-only hook framework with a ticket-reply check and a viewer-restart reminder. (2026-09-30)

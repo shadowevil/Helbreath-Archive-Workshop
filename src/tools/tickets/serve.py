@@ -36,8 +36,8 @@ pid_path = os.path.join(state_dir, "serve.pid")
 log_path = os.path.join(state_dir, "serve.log")
 default_tickets_dir = ticket_store.tickets_dir
 
-# Clear of the Workbench's own MCP server (4000), the Agentic Kanban board (8787/8788) and the
-# Helbreath ticket viewer (18480).
+# Clear of the Workbench's own MCP servers (4000, verifier 4010) and the Helbreath ticket viewer
+# (18480).
 default_port = 18490
 lan_bind = "0.0.0.0"
 local_bind = "127.0.0.1"

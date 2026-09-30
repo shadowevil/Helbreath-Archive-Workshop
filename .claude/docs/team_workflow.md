@@ -23,16 +23,21 @@ differ, this file wins.
 
 | Role | Agent id | Owns (writes) |
 | --- | --- | --- |
-| Project manager | the main session | docs, `.claude/**`, `src/tools/**`, `Workshop.sln`, `src/Hba.Workbench/Hba.Workbench.csproj`, `src/Hba.Workbench/Properties/**`, `.gitignore`, `README.md`, both changelogs |
+| Project manager | the main session | docs, `.claude/**` (except ticket writes below), `src/tools/**`, `Workshop.sln`, `src/Hba.Workbench/Hba.Workbench.csproj`, `src/Hba.Workbench/Properties/**`, `.gitignore`, `README.md`, both changelogs |
 | UI | `ui` | `src/Hba.Workbench/**` except the automation files and the PM's files above |
 | Automation | `automation` | `src/Hba.Workbench/Integration/**`, `src/Hba.Workbench/Automation/**`, `src/Hba.Workbench/MainWindow.Automation.cs`, `hba-workbench-mcp.md` |
-| Test | `test` | nothing in `src/`. Writes only `working/.claude-working/test/` |
+| Test | `test` | nothing in `src/`. Writes only `working/.claude-working/test/`, plus new tickets |
 
 Briefs: `.claude/agents/{ui,automation,test}.md`. Each is that agent's standing brief, and this file
 is the contract between them.
 
 **Every agent may read the whole repo. An agent writes only inside its own area.** A change that
 crosses a boundary is coordinated through the PM, never reached across.
+
+**The one shared write: tickets.** Every role may file tickets through the ticket CLI
+(`src/tools/tickets/tickets.py`), which is the only sanctioned write to `.claude/tickets/`. `ui` and
+`automation` may also update tickets in their own area. `test` files new tickets only (owner = the area
+that owns the fix) and never changes an existing one.
 
 **`test` is the verifier, not an owner.** It launches its own Debug-build Workbench, drives it over MCP,
 reads the results, and reports `verified` / `failed` / `unverified (and why)`. It fixes nothing. Its
@@ -90,8 +95,9 @@ Task: <the user's words, quoted and dated>. Tickets: <ids>. Read first: <files>.
 Contract: <tool name / args / result / MainWindow member>, if any.
 Order of work: <steps, highest value first>.
 Out of scope: <what another area or the user owns>.
+Paths: every path written as a literal absolute path (C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\...).
 Done when: <the check>.
-Report: files changed; numbers marked measured/derived; contracts; findings (as ticket drafts);
+Report: files changed; numbers marked measured/derived; contracts; findings (filed as tickets, ids listed);
 dev-changelog bullets.
 ```
 

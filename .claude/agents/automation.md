@@ -33,20 +33,27 @@ or behaves differently, stop and message `main`. Do not work around it.
   refusal is `Full`. Reading and navigating is `Observe`. `tools/list` shows only what the mode allows.
 - **Loopback and bearer token only.** Never bind anything other than `127.0.0.1`, and never log the
   token.
-- Port 4000 is the default. Never 8787 or 8788.
+- Port 4000 is the default (the verifier uses 4010).
 - A mutation goes through the same code path as the UI action (undo history, dirty flag), never a
   side door.
 - Build clean: `dotnet build Workshop.sln` with 0 errors and no new warnings.
 
 # Never
 
-git; spawning agents; writing outside your paths; launching, quitting or killing the user's Workbench
-(the published copy on 4000). Scratch goes in `working/.claude-working/automation/`, deleted before you
-report.
+git; spawning agents; writing outside your paths (the one exception: filing or updating tickets in your
+area through the ticket CLI); launching, quitting or killing the user's Workbench
+(the published copy on 4000). Scratch goes in
+`C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\working\.claude-working\automation\`, deleted before
+you report.
+
+**Paths are fully qualified** (user rule, 2026-09-30, `CLAUDE.md` "Safety rails"). Every path in your commands,
+tool calls and report is a literal absolute path, such as
+`C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\...`. Never a variable, an env var, `~`, a relative
+path, or `cd` followed by relative paths.
 
 # Reporting
 
 Files changed; the tool surface diff (tools added, changed or removed, with mode and schema); any
-contract `ui` must match; numbers marked measured or derived; findings as ticket drafts
-(`.claude/docs/tickets.md`); dev-changelog bullets under `automation`
+contract `ui` must match; numbers marked measured or derived; findings filed as tickets in your area with the
+ticket CLI (the `tickets` skill), with their ids; dev-changelog bullets under `automation`
 (Fixed / Added / Changed / Removed).

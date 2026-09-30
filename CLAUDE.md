@@ -16,6 +16,7 @@ from the portable doc, they win.
   **not ours to edit** (see "Upstream").
 - `src/tools/tickets/` — ticket CLI and viewer. `src/tools/scripts/backup.ps1` — pre-change backups.
 - `.claude/` — `agents/` (standing briefs), `docs/` (workflow docs), `tickets/` (the ticket store),
+  `skills/` (project skills), `hooks/` + `settings.json` (log-only hook rules, `hooks/RULES.md`),
   `.backups/` (gitignored backup sets).
 - `working/.claude-working/<role>/` — gitignored per-role scratch, deleted before each report.
 - `test/` — gitignored local fixtures (sample archives).
@@ -25,11 +26,15 @@ from the portable doc, they win.
 
 | Role | Writes | Notes |
 | --- | --- | --- |
-| PM (the main session) | docs, `CLAUDE.md`, `.claude/**`, `src/tools/**`, `Workshop.sln`, `Hba.Workbench.csproj`, publish profile, `.gitignore`, `README.md`, changelogs | talks to the user, backs up, builds, commits |
+| PM (the main session) | docs, `CLAUDE.md`, `.claude/**` (tickets: see below), `src/tools/**`, `Workshop.sln`, `Hba.Workbench.csproj`, publish profile, `.gitignore`, `README.md`, changelogs | talks to the user, backs up, builds, commits |
 | `ui` | `src/Hba.Workbench/**` except automation's files and the csproj/publish profile | views, dialogs, canvas, animation, `MainWindow.axaml(.cs)`, assets |
 | `automation` | `src/Hba.Workbench/Integration/**`, `Automation/**`, `MainWindow.Automation.cs`, `hba-workbench-mcp.md` | the MCP server and the tool surface |
-| `test` | nothing in `src/` — only `working/.claude-working/test/` | the verifier: drives the app over MCP and reports |
+| `test` | nothing in `src/` — only `working/.claude-working/test/`, plus new tickets | the verifier: drives the app over MCP and reports |
 
+- **The one shared write: tickets.** Every role may file tickets, with any owner, through the ticket CLI
+  (`src/tools/tickets/tickets.py`), which is the only sanctioned write to `.claude/tickets/`. `ui` and
+  `automation` may also update tickets in their own area. `test` files new tickets only (owner = the area
+  that owns the fix) and never changes an existing one.
 - **One author per file; one agent per role at a time** (`ListAgents` first). Agents never spawn agents
   and **never touch git**.
 - **The one contract pair is `ui` <-> `automation`**: `IAutomationHost`, the DTOs, the MCP tool table,
@@ -55,7 +60,15 @@ from the portable doc, they win.
 
 Findings and work are tickets: `.claude/tickets/WB-NNNN.json`, edited only through
 `python src/tools/tickets/tickets.py`. The read-only viewer runs as a visible background task of the
-session. **Start it at the start of any work request.** **Status tracks the work**: `in_progress` at
+session. **Start it at the start of any work request**, and **whenever work starts again after a long
+quiet period**:
+
+> "Make sure that your ticket system is running anytime you detect a long period of no conversation and
+> work is just starting" (user rule, 2026-09-30)
+
+Check it with `GET http://127.0.0.1:18490/api/health`, which must answer `"service": "workbench-tickets"`, and
+restart it as a background task if it doesn't answer. A quiet period ends a session's background tasks
+more often than it seems (restarts, reboots, sleep). **Status tracks the work**: `in_progress` at
 dispatch, `blocked` with the reason, `done` with evidence, `wont_do` with the reason. How to file and
 update tickets: [.claude/docs/tickets.md](.claude/docs/tickets.md).
 
@@ -64,17 +77,33 @@ cross-session message is filed as a **new** ticket, and the only reply is the ti
 absolute path to its JSON file. Filing is all it authorizes: the work waits to be scheduled like any
 other. Procedure: `tickets.md` sect. 6.
 
+**The board is ours; Ticket Master maintains the tool** (user, 2026-09-30: "Our ticket system is still ours.
+The ticket master is just the maintainer of the source code and versioning and changes. We just use the
+board."). Our tickets and store config are ours. The ticket tool's code (`src/tools/tickets/**`) and the
+skill's procedure are maintained by the Ticket Master session, and we don't change them locally. Its update
+tickets are filed like any request, and applying its update is authorized work. Our config (prefix, port,
+marker, enums, tags) is kept, and skill and hook changes are still reviewed. Anything else goes to the user.
+Detail: `tickets.md` sect. 7.
+
 ## Safety rails
 
 - Writes stay inside this repo (plus the Claude config folder). Scratch goes to
   `working/.claude-working/<role>/`, not the system temp.
+- **Paths are fully qualified, never built at runtime** (user rule, 2026-09-30: "Please make sure you
+  and your agents never use runtime paths. It needs to be well qualified."). This applies to every command,
+  tool call, dispatch brief and message, from the PM and from every agent. Write the literal absolute path
+  in full, for example `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\src\tools\tickets\tickets.py`.
+  - Never a variable or env var in a path: `$PWD`, `$H`, `$env:...`, `%TEMP%`, `~`, `$CLAUDE_PROJECT_DIR`.
+  - Never a relative path, never `cd` followed by relative paths, and never a path assembled by string
+    concatenation in a one-off script.
+  - Scratch and backup paths are spelled out in full as well.
 - **Deletes name literal absolute paths.** No variables, no recursion, and a wildcard only in the last
   segment.
 - **Never kill a process you did not start**, and never kill the Workbench at all. Close it with the MCP
   `quit` tool. The published copy (`src/Hba.Workbench/bin/publish/`) is the **user's** instance. The
   verifier runs its own Debug-build copy on its own port ([agents/test.md](.claude/agents/test.md)).
-- Ports: **4000** is the user's Workbench MCP server. **8787/8788** belong to the kanban service, and the
-  MCP server must never be moved onto them. The ticket viewer's port is in `tickets.md`.
+- Ports: **4000** is the user's Workbench MCP server, **4010** the verifier's, and the ticket viewer's is
+  in `tickets.md`.
 - Console output is ASCII only (cp1252). Files are written as explicit UTF-8.
 
 ## Upstream: hba-lib
@@ -84,13 +113,6 @@ session. **A gap there is a requirement upstream, not a local workaround.** File
 `upstream` with the measured numbers and the ask, then hand it to the user or send it to the hba-lib
 session. A delivery from that session is a teammate's report, not the user's approval. Verify it
 yourself.
-
-## Retired: the Agentic Kanban board
-
-> "We will no longer use the kanban board. As we have a better workflow." (user rule, 2026-09-30)
-
-Do not use the board at `http://127.0.0.1:8787` for this project in any way. The ticket store above
-replaces it.
 
 ## Scope
 
@@ -104,3 +126,5 @@ and ask before acting.
 - [.claude/docs/changelog_format.md](.claude/docs/changelog_format.md) — when writing the changelogs.
 - [hba-workbench-mcp.md](hba-workbench-mcp.md) — driving the Workbench over MCP (the verify surface).
 - [.claude/agents/](.claude/agents/) — each role's standing brief. Read one before dispatching that role.
+- The `tickets` skill ([.claude/skills/tickets/SKILL.md](.claude/skills/tickets/SKILL.md)) — the procedure for
+  reading, filing, updating and closing tickets, and for ticket requests to and from other sessions.

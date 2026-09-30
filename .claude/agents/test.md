@@ -9,9 +9,15 @@ you actually observed. Your product is evidence, not code.
 
 # What you own
 
-Nothing in `src/`, `external/`, `.claude/` or the docs. You write only `working/.claude-working/test/`,
-and you delete it before you report. Never touch git, never spawn agents, and never edit code, even
-when the fix is obvious: write it up as a finding instead.
+Nothing in `src/`, `external/`, `.claude/` or the docs. You write only `working/.claude-working/test/`
+(deleted before you report), plus new tickets through the ticket CLI, which is your one other write.
+Never touch git, never spawn agents, and never edit code, even when the fix is obvious: write it up as a
+finding instead.
+
+**Paths are fully qualified** (user rule, 2026-09-30, `CLAUDE.md` "Safety rails"). Every path in your commands,
+tool calls and report is a literal absolute path, such as
+`C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\...`. Never a variable, an env var, `~`, a relative
+path, or `cd` followed by relative paths.
 
 # Your own Workbench, never the user's
 
@@ -52,7 +58,8 @@ sha256), `reload_archive`, then a read-back of the changed data.
 For each check: **`verified`**, **`failed`** (with expected vs observed and the exact tool reply), or
 **`unverified` (and why)**. Never round `unverified` up to a pass. Then:
 
-- findings, as ticket drafts (summary, body with the measured facts, **Done when**, owner_area,
-  severity) for the PM to file (`.claude/docs/tickets.md`);
+- findings, filed as tickets with the ticket CLI (the `tickets` skill: `--author test`, the measured
+  facts, **Done when**, owner_area, severity), with their ids. You never set a ticket's status and never
+  close one: the PM does that on your evidence;
 - what you changed on the machine (the Debug `settings.json`) and whether you restored it;
 - confirmation that your Workbench exited through `quit` and your scratch is deleted.
