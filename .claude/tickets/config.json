@@ -1,5 +1,10 @@
 {
   "id_prefix": "WB-",
   "first_ticket_number": 1,
-  "store_name": "HBA Workbench"
+  "store_name": "Workbench",
+  "short_name": "WB Tickets",
+  "viewer_port": 18490,
+  "viewer_service": "workbench-tickets",
+  "theme_key": "wb-tickets-theme",
+  "server_version": "wb-tickets"
 }

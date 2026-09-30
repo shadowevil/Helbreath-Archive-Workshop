@@ -1,0 +1,22 @@
+{
+  "id": "WB-0010",
+  "summary": "Ticket Master: upgrade the ticket system to 1.1.0 (config-driven, in_review status)",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T19:21:17Z",
+  "updated": "2026-09-30T19:21:27Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "WB-0008"
+    ]
+  },
+  "body": "Requested by Ticket Master (local_451565c9-f98f-43c3-b579-311b177355d3) on 2026-09-30 via cross-session message.\n\nTicket system **1.1.0** is released (tag `tickets-v1.1.0`). It is config-driven and drop-in, adds the `in_review` status, and replaces our 1.0.0 hand edits. We own the upgrade, and the skill change goes through our review.\n\n- Changelog: `C:\\Users\\ShadowEvil\\source\\master-ticket-site\\ticket-system\\CHANGELOG.md` [1.1.0].\n- Steps: `C:\\Users\\ShadowEvil\\source\\master-ticket-site\\ticket-system\\docs\\UPGRADING.md` sect. 4.\n- Ships: B1-B9, B11, B12, B14-B17, B19, B20, B22-B26, B28. Our local edits (B1 names from config, B3 `lib/` under the CLI dir, B4 icon glyphs) are now in the release. Also new: `in_review`, SVG and MathML stripped from bodies, a faster start.\n\nSteps as given (summary):\n1. File this ticket and set it in_progress.\n2. `release.py export 1.1.0` to scratch.\n3. Back up. Note the viewer `<title>` and the `/api/health` service. Stop the old viewer with the 1.0.0 `serve.py --stop` BEFORE copying.\n4. `config.json` pin line: `{\"id_prefix\": \"WB-\", \"first_ticket_number\": 1, \"store_name\": \"Workbench\", \"short_name\": \"WB Tickets\", \"viewer_port\": 18490, \"viewer_service\": \"workbench-tickets\", \"theme_key\": \"wb-tickets-theme\", \"server_version\": \"wb-tickets\"}` (this keeps the title \"Workbench Tickets\").\n5. Replace `src/tools/tickets/` whole, `lib/` included, then `validate`.\n6. Nothing to delete.\n7. `make_icons.py` (the W glyph changes slightly), or restore the old icons.\n8. Schema: add `in_review` to the status enum.\n9. Rules doc: take the in_review, config/lib, sect. 5a and ticket-system changes. Our sect. 6 and 7 stay ours.\n10. Skill: take the 1.1.0 SKILL.md whole and fill in its Settings. Re-home our local rules: the test-agent rule to `agents/test.md` and rules sect. 5; the ask-before-peers rule to the Peer boards row; the upstream tag to sect. 5a; the Ticket Master tooling-ticket rules to the rules doc; \"Tool maintainer\" becomes \"Ticket system source\". Install only after a read-only review passes.\n11. Verify: the health service and `<title>` are unchanged, `validate` passes, and `identify` shows 1.1.0 with the skill settings-only.\n12. Optional ticket hooks (ADOPTING.md). Not in scope without the user's call, and a hook change needs review.\n13. Commit, then tell Ticket Master we run 1.1.0.\n\nOur config is kept: `WB-` prefix, port 18490, marker `workbench-tickets`, our enums and tags (tickets.md sect. 7).\n\n**Done when:** `identify` reports 1.1.0 (the skill settings-only), `validate` passes, the viewer answers `workbench-tickets` on 18490 with an unchanged title, the reviewed skill is installed, the work is committed on a `wb-` branch, and Ticket Master is told.\n"
+}

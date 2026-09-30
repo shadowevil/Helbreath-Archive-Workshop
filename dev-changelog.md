@@ -1,3 +1,22 @@
+## Upgrade the ticket system to 1.1.0 (branch wb-04-ticket-system-1.1.0)
+
+### Project
+
+**Changed**
+- Ticket tool (`src/tools/tickets/`) replaced whole with Ticket Master's 1.1.0 (WB-0010). It is config-driven, so our 1.0.0 hand edits are gone. `lib/` was refreshed (same marked 18.0.14 and DOMPurify 3.4.16), and our `lib/README.md` is kept. Icons re-baked (`WB`; the W glyph is drawn slightly differently).
+- `.claude/tickets/config.json` pins what 1.0.0 hard-wired: `store_name` "Workbench" (title kept as "Workbench Tickets"), `short_name`, `viewer_port` 18490, `viewer_service` `workbench-tickets`, `theme_key` and `server_version`.
+- `ticket.schema.json`: new status `in_review`.
+- `.claude/docs/tickets.md` merged with the 1.1.0 template, keeping our section numbers:
+  - `config.json` keys, `in_review`, `--append-body-file`, and the SVG/MathML stripping;
+  - the peer table with absolute tickets folders, and the outgoing procedure (sect. 6);
+  - the ticket-system rules (sect. 7);
+  - role limits (sect. 5).
+- `tickets` skill: 1.1.0 text taken whole, with only our Settings rows filled in; one read-only review, PASS WITH NOTES. Our local rules moved to the rules doc, `.claude/agents/test.md` (new tickets only) and the Peer boards row.
+- `CLAUDE.md`: `in_review` added to "Status tracks the work".
+- Verified: title, `/api/health` marker and `Server` header unchanged; `validate` OK (10 tickets); `release.py identify` gives 1.1.0 with 14/14 product files matching and the skill settings-only.
+
+Summary: Project runs ticket system 1.1.0, driven by `config.json`, with the new `in_review` status; the board looks and answers as before. (2026-09-30)
+
 ## Record ticket system 1.0.0 and name Ticket Master as the tool's maintainer (branch wb-03-ticket-system-1.0.0)
 
 ### Project

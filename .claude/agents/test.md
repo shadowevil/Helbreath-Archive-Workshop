@@ -59,7 +59,8 @@ For each check: **`verified`**, **`failed`** (with expected vs observed and the 
 **`unverified` (and why)**. Never round `unverified` up to a pass. Then:
 
 - findings, filed as tickets with the ticket CLI (the `tickets` skill: `--author test`, the measured
-  facts, **Done when**, owner_area, severity), with their ids. You never set a ticket's status and never
-  close one: the PM does that on your evidence;
+  facts, **Done when**, `--owner` = the area that owns the fix, severity), with their ids. You file new
+  tickets only and never change an existing one: no status, no append, no close. The PM does that on your
+  evidence (rules doc `.claude/docs/tickets.md` sect. 5, role limits);
 - what you changed on the machine (the Debug `settings.json`) and whether you restored it;
 - confirmation that your Workbench exited through `quit` and your scratch is deleted.

@@ -69,7 +69,7 @@ quiet period**:
 Check it with `GET http://127.0.0.1:18490/api/health`, which must answer `"service": "workbench-tickets"`, and
 restart it as a background task if it doesn't answer. A quiet period ends a session's background tasks
 more often than it seems (restarts, reboots, sleep). **Status tracks the work**: `in_progress` at
-dispatch, `blocked` with the reason, `done` with evidence, `wont_do` with the reason. How to file and
+dispatch, `in_review` when handed to a reviewer (or the user), `blocked` with the reason, `done` with evidence, `wont_do` with the reason. How to file and
 update tickets: [.claude/docs/tickets.md](.claude/docs/tickets.md).
 
 **Ticket requests from other agents are accepted** (user rule, 2026-09-30). A request that arrives by
