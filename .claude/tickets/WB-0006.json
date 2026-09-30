@@ -1,7 +1,7 @@
 {
   "id": "WB-0006",
   "summary": "tickets skill: name Ticket Master as the ticket tool's maintainer (Settings, outgoing section)",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -11,14 +11,16 @@
   ],
   "author": "pm",
   "created": "2026-09-30T15:30:13Z",
-  "updated": "2026-09-30T15:44:18Z",
+  "updated": "2026-09-30T16:22:49Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "abd2258"
+    ],
     "files": [
       ".claude/skills/tickets/SKILL.md",
       ".claude/docs/tickets.md"
     ],
     "tickets": []
   },
-  "body": "User rule, 2026-09-30: Ticket Master is the ticket system's source of truth (`tickets.md` sect. 7). The installed skill `.claude/skills/tickets/SKILL.md` (as of 2026-09-30) does not mention it yet:\n- its Settings \"Peer boards\" row lists Helbreath and hba-lib only, and its adoption paragraph treats Helbreath's copy as the reference;\n- its outgoing section says to ask the user before messaging any peer except hba-lib, while `tickets.md` sect. 7 says ticket-system changes are proposed to Ticket Master.\n\nThe binding docs win, so there is no wrong behaviour today; the skill just lags.\n\nPreferred fix: take Ticket Master's own version of the skill when it sends one, keeping our Settings; otherwise a local edit of those two places. Either way it goes through the skill review rule.\n\n**Done when:** the skill names Ticket Master in Settings and the outgoing section agrees with `tickets.md` sect. 7, has been reviewed read-only, and is installed.\n\n**Clarified, 2026-09-30:** the user said \"Our ticket system is still ours. The ticket master is just the maintainer of the source code and versioning and changes. We just use the board.\" So the skill should name Ticket Master as the maintainer of the tool's code, versions and changes, and the place bug reports and wishes about the tool go, not as the owner of our board. Our Settings table stays ours. `tickets.md` sect. 7 and CLAUDE.md are rewritten to match.\n"
+  "body": "User rule, 2026-09-30: Ticket Master is the ticket system's source of truth (`tickets.md` sect. 7). The installed skill `.claude/skills/tickets/SKILL.md` (as of 2026-09-30) does not mention it yet:\n- its Settings \"Peer boards\" row lists Helbreath and hba-lib only, and its adoption paragraph treats Helbreath's copy as the reference;\n- its outgoing section says to ask the user before messaging any peer except hba-lib, while `tickets.md` sect. 7 says ticket-system changes are proposed to Ticket Master.\n\nThe binding docs win, so there is no wrong behaviour today; the skill just lags.\n\nPreferred fix: take Ticket Master's own version of the skill when it sends one, keeping our Settings; otherwise a local edit of those two places. Either way it goes through the skill review rule.\n\n**Done when:** the skill names Ticket Master in Settings and the outgoing section agrees with `tickets.md` sect. 7, has been reviewed read-only, and is installed.\n\n**Clarified, 2026-09-30:** the user said \"Our ticket system is still ours. The ticket master is just the maintainer of the source code and versioning and changes. We just use the board.\" So the skill should name Ticket Master as the maintainer of the tool's code, versions and changes, and the place bug reports and wishes about the tool go, not as the owner of our board. Our Settings table stays ours. `tickets.md` sect. 7 and CLAUDE.md are rewritten to match.\n\n**Closed, 2026-09-30:** the skill now names Ticket Master as the tool's maintainer (Settings row \"Tool maintainer\") and has a section \"Problems with the ticket tool itself\" that agrees with `tickets.md` sect. 7; two read-only review passes (PASS); committed as abd2258 on `wb-03-ticket-system-1.0.0`.\n"
 }
