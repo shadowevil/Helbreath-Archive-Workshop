@@ -1,7 +1,7 @@
 {
   "id": "WB-0001",
   "summary": "Adopt the portable multi-agent workflow (tickets, briefs, backups, changelogs)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
   "target_patch": "next",
@@ -12,14 +12,16 @@
   ],
   "author": "pm",
   "created": "2026-09-30T13:58:08Z",
-  "updated": "2026-09-30T13:58:08Z",
+  "updated": "2026-09-30T14:19:26Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "9292cf0"
+    ],
     "files": [
       "CLAUDE.md",
       ".claude/docs/team_workflow.md"
     ],
     "tickets": []
   },
-  "body": "The user retired the Agentic Kanban board (2026-09-30: \"We will no longer use the kanban board. As we have a better workflow.\") and supplied Helbreath's portable workflow to adopt here.\n\nAdoption decisions (user, 2026-09-30): areas `ui` + `automation`, verifier `test`, contract `ui` <-> `automation` (IAutomationHost, DTOs, MCP tool table, MainWindow members), ticket prefix `WB-`.\n\nDelivered on `wb-01-workflow`: CLAUDE.md rewritten; `.claude/docs/{team_workflow,tickets,changelog_format,portable_workflow}.md`; `.claude/agents/{ui,automation,test}.md`; ticket store + CLI + viewer (port 18490, `src/tools/tickets/`, marked/DOMPurify vendored with provenance in `lib/`); `src/tools/scripts/backup.ps1`; both changelogs; `.gitignore` (working/, .claude/.backups/, build/tickets/); README dependency section corrected (junction, not submodule).\n\n**Done when:** viewer starts and serves the store, `tickets.py validate` passes, and the set is committed locally on `wb-01-workflow` after the user reviews it.\n"
+  "body": "The user retired the Agentic Kanban board (2026-09-30: \"We will no longer use the kanban board. As we have a better workflow.\") and supplied Helbreath's portable workflow to adopt here.\n\nAdoption decisions (user, 2026-09-30): areas `ui` + `automation`, verifier `test`, contract `ui` <-> `automation` (IAutomationHost, DTOs, MCP tool table, MainWindow members), ticket prefix `WB-`.\n\nDelivered on `wb-01-workflow`: CLAUDE.md rewritten; `.claude/docs/{team_workflow,tickets,changelog_format,portable_workflow}.md`; `.claude/agents/{ui,automation,test}.md`; ticket store + CLI + viewer (port 18490, `src/tools/tickets/`, marked/DOMPurify vendored with provenance in `lib/`); `src/tools/scripts/backup.ps1`; both changelogs; `.gitignore` (working/, .claude/.backups/, build/tickets/); README dependency section corrected (junction, not submodule).\n\n**Done when:** viewer starts and serves the store, `tickets.py validate` passes, and the set is committed locally on `wb-01-workflow` after the user reviews it.\n\n\nClosed 2026-09-30: committed on wb-01-workflow as 9292cf0 and merged into master at the user's request. Verified: dotnet build Workshop.sln -> 0 warnings, 0 errors; tickets.py validate -> OK; viewer on :18490 rendered list and detail in a browser with no console errors.\n"
 }
