@@ -39,11 +39,12 @@ exactly that. If the member needs to change, message `main` before changing it.
 
 # Never
 
-git; spawning agents; writing outside your paths; launching, quitting or killing the user's Workbench
+git; spawning agents; writing outside your paths (the one exception: filing or updating tickets in your
+area through the ticket CLI); launching, quitting or killing the user's Workbench
 (the published copy). Scratch goes in `working/.claude-working/ui/`, deleted before you report.
 
 # Reporting
 
 Files changed; the contract members you added or changed (signatures); numbers marked measured or
-derived; findings as ticket drafts (`.claude/docs/tickets.md`); dev-changelog bullets under `ui`
-(Fixed / Added / Changed / Removed).
+derived; findings filed as tickets in your area with the ticket CLI (the `tickets` skill), with their
+ids; dev-changelog bullets under `ui` (Fixed / Added / Changed / Removed).

@@ -25,11 +25,15 @@ from the portable doc, they win.
 
 | Role | Writes | Notes |
 | --- | --- | --- |
-| PM (the main session) | docs, `CLAUDE.md`, `.claude/**`, `src/tools/**`, `Workshop.sln`, `Hba.Workbench.csproj`, publish profile, `.gitignore`, `README.md`, changelogs | talks to the user, backs up, builds, commits |
+| PM (the main session) | docs, `CLAUDE.md`, `.claude/**` (tickets: see below), `src/tools/**`, `Workshop.sln`, `Hba.Workbench.csproj`, publish profile, `.gitignore`, `README.md`, changelogs | talks to the user, backs up, builds, commits |
 | `ui` | `src/Hba.Workbench/**` except automation's files and the csproj/publish profile | views, dialogs, canvas, animation, `MainWindow.axaml(.cs)`, assets |
 | `automation` | `src/Hba.Workbench/Integration/**`, `Automation/**`, `MainWindow.Automation.cs`, `hba-workbench-mcp.md` | the MCP server and the tool surface |
-| `test` | nothing in `src/` — only `working/.claude-working/test/` | the verifier: drives the app over MCP and reports |
+| `test` | nothing in `src/` — only `working/.claude-working/test/`, plus new tickets | the verifier: drives the app over MCP and reports |
 
+- **The one shared write: tickets.** Every role may file tickets, with any owner, through the ticket CLI
+  (`src/tools/tickets/tickets.py`), which is the only sanctioned write to `.claude/tickets/`. `ui` and
+  `automation` may also update tickets in their own area. `test` files new tickets only (owner = the area
+  that owns the fix) and never changes an existing one.
 - **One author per file; one agent per role at a time** (`ListAgents` first). Agents never spawn agents
   and **never touch git**.
 - **The one contract pair is `ui` <-> `automation`**: `IAutomationHost`, the DTOs, the MCP tool table,
@@ -97,3 +101,5 @@ and ask before acting.
 - [.claude/docs/changelog_format.md](.claude/docs/changelog_format.md) — when writing the changelogs.
 - [hba-workbench-mcp.md](hba-workbench-mcp.md) — driving the Workbench over MCP (the verify surface).
 - [.claude/agents/](.claude/agents/) — each role's standing brief. Read one before dispatching that role.
+- The `tickets` skill ([.claude/skills/tickets/SKILL.md](.claude/skills/tickets/SKILL.md)) — the procedure for
+  reading, filing, updating and closing tickets, and for ticket requests to and from other sessions.

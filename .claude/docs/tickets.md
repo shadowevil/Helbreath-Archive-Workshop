@@ -154,8 +154,9 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
   no ticket gets one when it starts, so the board always shows what is active.
 - **Close with evidence**: `set <id> --status done --link-commit <hash>`, and add a line to the body saying
   what verified it. `wont_do` needs a line saying why.
-- **Agents may file and update tickets in their own area**; the PM owns severity and `target_patch` calls on
-  tickets the user filed, and anything the user must decide.
+- **Agents may file tickets (any `--owner`: a finding is a finding) and update tickets in their own area**,
+  always through the CLI. `test` files new tickets only and never changes an existing one. The PM owns
+  severity and `target_patch` calls on tickets the user filed, and anything the user must decide.
 - A ticket that becomes a design question moves its reasoning to a plan or decision doc and links it; the
   ticket keeps the ask.
 

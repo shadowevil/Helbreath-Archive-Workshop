@@ -1,6 +1,6 @@
-## Remove the retired board from the docs and add the project hook framework
+## Remove the retired board from the docs, adopt the tickets skill, and add the project hook framework
 
 **Changed**
-- Internal documentation cleanup only; no change to the app itself.
+- Internal process and documentation changes only; no change to the app itself.
 
-Summary: Behind-the-scenes cleanup; the app is unchanged. (2026-09-30)
+Summary: Behind-the-scenes process work; the app is unchanged. (2026-09-30)
