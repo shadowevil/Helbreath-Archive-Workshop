@@ -17,7 +17,7 @@ external/
 # Local test fixtures + scratch (sample .hba archives, images, logs) - not app source.
 test/
 
-# API tokens for the services an agent drives (the Helbreath Kanban board, ...). Live
+# API tokens for the services an agent drives. Live
 # credentials: per-machine, issued to one account, and never committed.
 tokens/
 

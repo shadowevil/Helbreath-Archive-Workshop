@@ -95,8 +95,8 @@ python src/tools/tickets/serve.py --stop       stop the recorded server
 python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to stop
 ```
 
-- **Port 18490**, clear of the Workbench's own MCP server (4000), the Agentic Kanban board (8787/8788) and
-  the Helbreath ticket viewer (18480). The default bind is `0.0.0.0` so a phone on the same network can open
+- **Port 18490**, clear of the Workbench's own MCP servers (4000, verifier 4010) and the Helbreath
+  ticket viewer (18480). The default bind is `0.0.0.0` so a phone on the same network can open
   it; it prints `http://127.0.0.1:18490/` and one `http://<LAN IPv4>:18490/` per private address, the
   default-route adapter first.
 - **In a Claude session it runs as a background task**, so the user can see it running: `serve.py --stop`

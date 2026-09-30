@@ -1,6 +1,6 @@
 {
   "id": "WB-0003",
-  "summary": "Hook: log-only kanban-board-retired rule (stage, review, install)",
+  "summary": "Hooks: stage, review and install the project hook framework (ticket-request reply rule)",
   "status": "in_progress",
   "severity": "low",
   "owner_area": "project",
@@ -11,11 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-09-30T13:58:08Z",
-  "updated": "2026-09-30T14:06:40Z",
+  "updated": "2026-09-30T14:23:09Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "User rule 2026-09-30 (\"We will no longer use the kanban board...\") classified by the hooks agent as partly checkable: board contacts (shell/PowerShell/web/browser to :8787/:8788, HB_* env, X-Agent-Id) and reads of `akb.token` are caught; scripts run by name are not.\n\nStaged at `test/staging/claude-hooks/.claude/` as rule `kanban-board-retired` (rules/network/), LOG-ONLY. Measured: self-test 52/52; replay 86 calls, 2 hits (both pre-rule board calls), 0 false positives; ~125 ms per hook call.\n\n**Done when:** the read-only review passes, the hook is installed into `.claude/hooks/` + `.claude/settings.json`, and the self-test passes from the live path. Enforcement stays the user's call.\n\n\nReview 1 (read-only, 2026-09-30): PASS WITH NITS. Two medium findings block install: (1) a missing hook path or unset CLAUDE_PROJECT_DIR exits 2, which would block matched calls; (2) the token redaction runs after JSON escaping, so several token forms land unmasked in hits.jsonl. The lows are a quadratic userinfo regex, loopback spellings (127.1, hex, decimal, v4-mapped), command substitution inside text segments, and uncovered Grep/javascript_tool/Monitor paths. All returned to the hooks agent for fixing; a second review follows before install.\n"
+  "body": "Set up the project's Claude Code hook framework (`.claude/hooks/`, `.claude/settings.json`) under the global review rule: staged in `test/staging/claude-hooks/`, reviewed by a separate read-only agent, installed LOG-ONLY; enforcement stays the user's call.\n\nRules:\n- `ticket-request-reply-format` (from `tickets.md` sect. 6, user rule 2026-09-30): a SendMessage reply to a cross-session requester must be exactly `WB-NNNN <absolute path>\\.claude\\tickets\\WB-NNNN.json`, the id matching the file, inside this project's store, and the file must already exist. Class (c) partly checkable: recognising a request, \"file as new\" and \"filing is not doing\" are judgment. Self-test 13 cases pass; replay 0 hits (no cross-session replies yet).\n\nHistory: an earlier rule was dropped on 2026-09-30 when the service it guarded was removed from the workflow; its review findings on the shared framework (exit-2 on a missing hook path, redaction after JSON escaping, unbounded regexes, stdin decoding, log rotation) were fixed before it was dropped.\n\n**Done when:** the stripped stage passes a read-only review, is installed into `.claude/hooks/` + `.claude/settings.json` (hooks first, settings second), and the self-test passes from the live path.\n"
 }

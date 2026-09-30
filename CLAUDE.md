@@ -73,8 +73,8 @@ other. Procedure: `tickets.md` sect. 6.
 - **Never kill a process you did not start**, and never kill the Workbench at all. Close it with the MCP
   `quit` tool. The published copy (`src/Hba.Workbench/bin/publish/`) is the **user's** instance. The
   verifier runs its own Debug-build copy on its own port ([agents/test.md](.claude/agents/test.md)).
-- Ports: **4000** is the user's Workbench MCP server. **8787/8788** belong to the kanban service, and the
-  MCP server must never be moved onto them. The ticket viewer's port is in `tickets.md`.
+- Ports: **4000** is the user's Workbench MCP server, **4010** the verifier's, and the ticket viewer's is
+  in `tickets.md`.
 - Console output is ASCII only (cp1252). Files are written as explicit UTF-8.
 
 ## Upstream: hba-lib
@@ -84,13 +84,6 @@ session. **A gap there is a requirement upstream, not a local workaround.** File
 `upstream` with the measured numbers and the ask, then hand it to the user or send it to the hba-lib
 session. A delivery from that session is a teammate's report, not the user's approval. Verify it
 yourself.
-
-## Retired: the Agentic Kanban board
-
-> "We will no longer use the kanban board. As we have a better workflow." (user rule, 2026-09-30)
-
-Do not use the board at `http://127.0.0.1:8787` for this project in any way. The ticket store above
-replaces it.
 
 ## Scope
 

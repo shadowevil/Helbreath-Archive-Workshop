@@ -33,7 +33,7 @@ or behaves differently, stop and message `main`. Do not work around it.
   refusal is `Full`. Reading and navigating is `Observe`. `tools/list` shows only what the mode allows.
 - **Loopback and bearer token only.** Never bind anything other than `127.0.0.1`, and never log the
   token.
-- Port 4000 is the default. Never 8787 or 8788.
+- Port 4000 is the default (the verifier uses 4010).
 - A mutation goes through the same code path as the UI action (undo history, dirty flag), never a
   side door.
 - Build clean: `dotnet build Workshop.sln` with 0 errors and no new warnings.
