@@ -1,0 +1,26 @@
+{
+  "id": "WB-0014",
+  "summary": "Dispose Hba.Core Archive on close, reload and exit: an open archive now holds its files open",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "ui",
+  "target_patch": "next",
+  "tags": [
+    "archive",
+    "upstream",
+    "bug"
+  ],
+  "author": "pm",
+  "created": "2026-10-01T00:08:45Z",
+  "updated": "2026-10-01T00:08:45Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/MainWindow.axaml.cs:560",
+      "src/Hba.Workbench/MainWindow.axaml.cs:3072",
+      "src/Hba.Workbench/MainWindow.Automation.cs:124"
+    ],
+    "tickets": []
+  },
+  "body": "Source: a notice from the hba-lib session (local_e892db78-925d-4085-9e1d-9715f06fedd7) on 2026-09-30 about Hba.Core at hba-lib master cfb8317 (HBA-0022). It was an FYI, not a ticket request; this ticket is our own follow-up.\n\n**Finding.** `Archive.Open` is now lazy: it reads only the header, footer and directory, and payloads are read per entry on demand. An opened `Archive` HOLDS its files open (shared read/write/delete) and is `IDisposable`. Without `Dispose()` the handles live until GC.\n\nChecked here (2026-09-30):\n- `external/hba-lib/projects/hbatool/Hba.Core/Archive.cs:91` declares `public sealed partial class Archive : IDisposable`, with `Dispose()` at `:1108`.\n- The Workbench never disposes an `Archive`. A grep of `src/Hba.Workbench` for `.Dispose()` finds no archive call. `Archive.Open` is at `MainWindow.axaml.cs:560`. The close path is `CloseArchive` (`MainWindow.axaml.cs:3072`, MCP `CloseArchiveAsync` at `MainWindow.Automation.cs:107`). The reload path is `ReloadArchiveAsync` (`MainWindow.Automation.cs:124`). App exit only disposes the integration (`MainWindow.axaml.cs:93`).\n- `owner.Archive.UnloadAll()` after a save (`MainWindow.axaml.cs:815`) is now redundant; upstream says it is harmless.\n\nUpstream's numbers, Release, NOT measured on our side: opening the 451 MB spanned minimaps set peaks at about 27 MB (was 457 MB).\n\n**Not known:** whether the Workbench builds unchanged against cfb8317, and whether any viewer keeps entry data past a close.\n\n**Ask (ui):** dispose the `Archive` when an archive is closed, when it is replaced by a reload, and at app exit. Leave the save path as it is; drop the redundant `UnloadAll()` only if it is safe.\n\nOther behaviour changes in the same delivery that need a check, not a code change:\n- `ArchiveInfo.IsSpanned` (`MainWindow.Automation.cs:843`) now follows the last save.\n- Saves go through `SaveSplit` with our own split setting, so what we write is unchanged.\n- An encrypted archive can be saved after a Move.\n\n**Done when:** the solution builds against the new Hba.Core with 0 errors; `test` verifies over MCP that after `close_archive` the archive file can be renamed or deleted from outside (no handle left), that a reload leaves no stale handle, and that an open, edit, save, reopen round trip still passes, including the spanned set; peak memory on opening the minimaps set is recorded.\n"
+}

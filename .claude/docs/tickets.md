@@ -323,7 +323,8 @@ the schema format, the `tickets` skill, the rules doc template and the optional 
   them is the user's call, and goes through the hook review rule.
 - **Anything else** a Ticket Master request asks for, such as changes to our tickets, our config, or anything
   outside the tool, is not covered. It goes to the user, like any peer request.
-- Merging into `master` and pushing stay the user's call.
+- An upgrade lands like any change set: on a `wb-NN-*` branch, through a PR the PM opens and merges
+  (`CLAUDE.md` "Git, backups, changelogs", user rule 2026-09-30).
 
 ## 8. What is not built
 

@@ -131,7 +131,9 @@ numbers are measured again. The ticket then closes with those numbers.
    warnings compared with before.
 7. **Verify**: dispatch `test` against the built Debug output.
 8. **Record**: merge the bullets into `dev-changelog.md`, then generalize them into `user-changelog.md`.
-9. **Commit locally** on the `wb-NN-*` branch. Push or open a PR only when the user asks.
+9. **Commit** on the `wb-NN-*` branch, push it, open a PR into `master`, and merge the PR with a merge
+   commit once the set is closed (user rule, 2026-09-30: "yes from now on you merge as needed, but work in
+   branches and utilize PR's"; `CLAUDE.md` "Git, backups, changelogs").
 10. **Close**: tickets go to `done` with the commit and what verified them. Purge the backup set once
     the user confirms.
 

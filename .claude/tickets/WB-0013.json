@@ -1,0 +1,23 @@
+{
+  "id": "WB-0013",
+  "summary": "Record the merge-via-PRs rule and check whether a hook can enforce it",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "workflow",
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T23:56:03Z",
+  "updated": "2026-10-01T00:35:47Z",
+  "links": {
+    "commits": [
+      "35d33d6"
+    ],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User rule, 2026-09-30: \"yes from now on you merge as needed, but work in branches and utilize PR's\" (after \"Merge as you need to. The git is yours\").\n\nRecorded in `CLAUDE.md` \"Git, backups, changelogs\", `.claude/docs/team_workflow.md` step 9 and `.claude/docs/tickets.md` sect. 7. It replaces \"Push or open a PR only when the user asks\" and \"Merging into master and pushing stay the user's call\".\n\nPer the rule-hook-agent skill, a hooks agent classifies whether a project hook can check it (for example `git commit` or `git merge` run while `master` is checked out, or a direct `git push origin master`), and builds it log-only if so. A read-only review follows before install.\n\n**Done when:** the rule is recorded, the hook question is answered (installed log-only, or classified not hookable with the reason), and this change lands on master through its own PR.\n\n**Done, 2026-09-30 (commit 35d33d6, PR https://github.com/shadowevil/Helbreath-Archive-Workshop/pull/1):**\n- Rule recorded in `CLAUDE.md` \"Git, backups, changelogs\", `team_workflow.md` step 9 and `tickets.md` sect. 7, plus the PM memory.\n- Hook class: partly checkable (shell commands only; branch protection on GitHub would be the full guarantee and is the user's call).\n- Three log-only rules installed in `.claude/hooks/rules/execute/`: `no-commit-on-master`, `no-push-to-master`, `pr-merge-merge-commit`. The entry point is `pre_execute.py` on `Bash|PowerShell`.\n- Two read-only reviews: PASS WITH NOTES, then PASS WITH NOTES on the fix round, with no blockers.\n- Self-test from the live path: 5 rules, 268 cases, 0 failures. Replay: 4 true hits, 0 false positives.\n- Scope ruling: project hook, not global (the rule is this repo's).\n- Enforcement is not recommended yet: soak through a few PR cycles first.\n- Open notes, not fixed: the `gitcmd.py` docstring omits the new wrappers; `_REMOTE_RE` is case-sensitive (falls back to origin); the 1 MiB `.git/config` read cap is not in RULES.md.\n"
+}

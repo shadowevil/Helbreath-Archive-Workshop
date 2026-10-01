@@ -1,0 +1,24 @@
+{
+  "id": "WB-0015",
+  "summary": "Offer Archive.FinishSave when an open fails and save .tmp files are present",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "ui",
+  "target_patch": "backlog",
+  "tags": [
+    "archive",
+    "save",
+    "feature",
+    "mcp",
+    "upstream"
+  ],
+  "author": "pm",
+  "created": "2026-10-01T00:08:45Z",
+  "updated": "2026-10-01T00:08:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Source: a notice from the hba-lib session (local_e892db78-925d-4085-9e1d-9715f06fedd7) on 2026-09-30 about Hba.Core at hba-lib master cfb8317 (HBA-0028, HBA-0017). It was an FYI, not a ticket request; this ticket is our own follow-up.\n\n**Finding.** A spanned save that fails after its first file swap now keeps the remaining complete `.tmp` files instead of deleting them (HBA-0017). Hba.Core has new calls to complete such a set:\n- `Archive.FindSaveTempFiles(path)` (`external/hba-lib/projects/hbatool/Hba.Core/FinishSave.cs:29`);\n- `Archive.FinishSave(path, key)` returning `FinishSaveResult { Finished, Swapped, Removed, Reason (NoTmp, CurrentSetVerifies, CandidatesInvalid, KeyRequired), Detail }` (`FinishSave.cs:58`). It swaps the `.tmp` files in only when the current set does not verify and the candidates do; otherwise it changes nothing.\n\nThe library's own open errors do not mention `.tmp` files. Today the Workbench shows a failed save as one status-bar line (`Save failed: <message>`, `MainWindow.axaml.cs:800`) and a failed open as its error, so the user gets no recovery path.\n\n**Ask:** when `Archive.Open` fails, call `FindSaveTempFiles`. If it returns files, offer to finish the save (a dialog showing the files and the result's `Reason` / `Detail`), then retry the open. It must be drivable and observable over MCP: the `ui` <-> `automation` contract is agreed first (for example an `open_archive` error that reports the pending `.tmp` files, and a `finish_save` tool returning the result fields).\n\n**Not known:** how a multi-line IOException from a failed spanned save renders in the status bar and in the `save_archive` reply. Check it as part of this work.\n\n**Done when:** `test` verifies over MCP, on a staged interrupted spanned save: the open reports the pending files, `finish_save` completes the set, the archive opens and verifies, and a set that already verifies is left untouched (`CurrentSetVerifies`).\n\nScheduling and whether to build it at all are the user's call.\n"
+}

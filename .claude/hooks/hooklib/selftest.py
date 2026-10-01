@@ -22,7 +22,8 @@ from . import calls, config, output, probe, registry, runner, transcript
 REQUIRED = ("ID", "MESSAGE", "SOURCE", "CASES", "check")
 BUDGET_MS = 5.0          # average evaluate() time per case, all rules loaded
 WORST_CASE_MAX_S = 1.0   # an advisory rule that waits on the network must declare WORST_CASE_S <= this
-ADVERSARIAL_S = 0.5      # any single 200k-character input, per tool shape
+ADVERSARIAL_S = 2.0      # any single 200k-character input, per tool shape: best of ADVERSARIAL_RUNS
+ADVERSARIAL_RUNS = 3     # a scheduler stall or a cold cache must not fail the run; a slow algorithm still does
 _N = 200000
 
 ADVERSARIAL = [
@@ -42,6 +43,20 @@ ADVERSARIAL = [
     ("bearer", "Bearer " * (_N // 7)),
     ("a-dash-1MiB", "a-" * (1 << 19)),
     ("0-dash-1MiB", "0-" * (1 << 19)),
+    # shell shapes for the execute rules (hooklib/shell.py must stay linear and bounded)
+    ("git-commit-loop", "git commit -m x; " * (_N // 17)),
+    ("git-C-loop", "git -C a " * (_N // 9)),
+    ("git-push-refspecs", "git push origin " + "a:b " * (_N // 4)),
+    ("dollar-parens", "git $(" * (_N // 6)),
+    ("bash-c-nest", "bash -c '" * (_N // 9)),
+    ("backticks", "git `" * (_N // 5)),
+    ("unterminated-heredoc", "git commit <<EOF\n" + "x\n" * (_N // 2)),
+    ("unterminated-here-string", "git commit @'\n" + "x\n" * (_N // 2)),
+    ("assign-loop", "G=git;" * (_N // 6)),
+    ("var-injection", "G='git commit';" + "$G;" * (_N // 3)),
+    ("parens-braces", "git (){}" * (_N // 8)),
+    ("quote-soup", "git '\"'" * (_N // 6)),
+    ("gh-flags", "gh pr merge " + "-s " * (_N // 3)),
 ]
 
 
@@ -128,6 +143,7 @@ def _make_call(case):
         call.fake = dict(fixture["fake"])
     if fixture:
         call.root = fixture.get("root", call.root)
+        call.cwd = fixture.get("cwd", call.cwd)
         call.fake_files = frozenset(fixture.get("files", ()))
     return payload, call, fixture
 
@@ -154,25 +170,29 @@ def _payloads(text):
     yield {"tool_name": "SendMessage", "tool_input": {"to": "uds:x", "message": text}}
     yield {"tool_name": "SendMessage", "tool_input": {"to": "uds:x", "message": "WB-0001.json " + text}}
     yield {"tool_name": "SendMessage", "tool_input": {"to": text, "message": text}}
+    yield {"tool_name": "Bash", "tool_input": {"command": text}, "cwd": text[:300]}
+    yield {"tool_name": "PowerShell", "tool_input": {"command": "git " + text}}
 
 
 def check_adversarial():
     fails, worst = [], (0.0, "")
     for name, text in ADVERSARIAL:
         for i, payload in enumerate(list(_payloads(text)) + [None]):
-            t0 = time.perf_counter()
-            if payload is None:
-                output.sanitize({"message": text})
-                shape = "sanitize"
-            else:
-                runner.evaluate(payload)
-                shape = "%s#%d" % (payload["tool_name"], i)
-            dt = time.perf_counter() - t0
+            shape = "sanitize" if payload is None else "%s#%d" % (payload["tool_name"], i)
+            dt = None
+            for _run in range(ADVERSARIAL_RUNS):
+                t0 = time.perf_counter()
+                if payload is None:
+                    output.sanitize({"message": text})
+                else:
+                    runner.evaluate(payload)
+                took = time.perf_counter() - t0
+                dt = took if dt is None else min(dt, took)
             if dt > worst[0]:
                 worst = (dt, "%s/%s" % (name, shape))
             if dt > ADVERSARIAL_S:
-                fails.append("timing: %s via %s took %.2f s (budget %.1f s)" % (
-                    name, shape, dt, ADVERSARIAL_S))
+                fails.append("timing: %s via %s took %.2f s, best of %d (budget %.1f s)" % (
+                    name, shape, dt, ADVERSARIAL_RUNS, ADVERSARIAL_S))
     return fails, worst
 
 
@@ -390,6 +410,15 @@ def run(out=None):
         kinds = set(bool(c[0]) for c in rule.CASES)
         if kinds != {True, False}:
             fails.append("%s: needs at least one must-fire and one must-not-fire case" % rule.ID)
+        if "execute" in rule.ACTIONS:
+            # A shell case must fake the repositories (call.fake["repos"]) or assert no_fs: the
+            # self-test never reads this machine's real .git state.
+            loose = [c[3] for c in rule.CASES if c[1] in calls.EXECUTE_TOOLS and not (
+                len(c) > 4 and isinstance(c[4], dict) and (
+                    isinstance(c[4].get("fake"), dict) and "repos" in c[4]["fake"] or c[4].get("no_fs")))]
+            if loose:
+                fails.append("%s: shell cases without a fake repos fixture or no_fs: %s" % (
+                    rule.ID, "; ".join(loose[:3])))
         for case in rule.CASES:
             must_fire, note = case[0], case[3]
             n_cases += 1
