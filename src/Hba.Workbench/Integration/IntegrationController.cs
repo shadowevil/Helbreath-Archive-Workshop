@@ -784,14 +784,28 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "save_archive",
-            "Durably write an archive to disk (the slow, real zstd save). Does not return until the bytes are flushed and atomically swapped over the old file - a kill at any point leaves the complete old or complete new file at that path, never a torn one. (Per file, and against process death, not power loss; a spanned archive commits one part at a time, but a mixed set is detected on read via per-entry content hashes, never silently served.) The result includes the number of entries written plus each written file's path, byte size, and sha256 RE-READ from disk as proof - assert on 'entries' to confirm an add/delete actually made it in, rather than trusting ok:true. Dirty clears only on success. 'archive' picks which open archive by full path or base name; omit for the active one.",
-            new { type = "object", properties = new { archive = new { type = "string" } } },
+            "Durably write an archive to disk (the slow, real zstd save). Does not return until the bytes are flushed and atomically swapped over the old file - a kill at any point leaves the complete old or complete new file at that path, never a torn one. (Per file, and against process death, not power loss; a spanned archive commits one part at a time, but a mixed set is detected on read via per-entry content hashes, never silently served.) The result includes the number of entries written plus each written file's path, byte size, and sha256 RE-READ from disk as proof - assert on 'entries' to confirm an add/delete actually made it in, rather than trusting ok:true. Dirty clears only on success. 'archive' picks which open archive by full path or base name; omit for the active one. "
+            + "By default a save COPIES unchanged entries as they are stored and compresses only new/changed ones (fast on a big archive). A save ALSO recompresses every entry when the compressionLevel setting differs from the level the archive was opened or last saved with (get_state archives[].baselineLevel vs settings.compressionLevel); recompress:true forces it. The result reports 'level' (the level used) and 'recompressed' (whether every entry was rewritten). "
+            + "A save Hba.Core refuses because entries it must carry over are corrupt fails with ok:false and 'corruptEntries':[{path,error}] (sorted by path); the file on disk is unchanged and no .tmp remains. Remove or replace every listed entry, then save once.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    archive = new { type = "string" },
+                    recompress = new { type = "boolean", description = "Rewrite every entry at the current compression level, even when nothing changed. Default false: unchanged entries are copied (but a changed compressionLevel setting recompresses anyway)." },
+                },
+            },
             IntegrationMode.Full,
             async a =>
             {
-                var r = await _host.SaveAsync(Str(a, "archive"));
-                return r.Ok
-                    ? ToolResult.Json(new { ok = true, message = r.Message, entries = r.Entries, files = r.Files })
+                var r = await _host.SaveAsync(Str(a, "archive"), Bool(a, "recompress") ?? false);
+                if (r.Ok)
+                {
+                    return ToolResult.Json(new { ok = true, message = r.Message, entries = r.Entries, level = r.Level, recompressed = r.Recompressed, files = r.Files });
+                }
+                return r.CorruptEntries is { Count: > 0 } corrupt
+                    ? ToolResult.ErrCorruptEntries(r.Message, corrupt)
                     : ToolResult.Err(r.Message);
             }));
 
@@ -825,7 +839,7 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "set_setting",
-            "Change a workbench setting. Keys: autoSave (true/false), compressionLevel (1-22), extractImageFormat (png/webp), backdrop (Dark/Light/Grey).",
+            "Change a workbench setting. Keys: autoSave (true/false), compressionLevel (1-22: the zstd level for NEW and CHANGED entries on save; unchanged entries are copied as stored, so changing it makes the next save of each open archive recompress the whole archive - see get_state archives[].baselineLevel), extractImageFormat (png/webp), backdrop (Dark/Light/Grey).",
             new { type = "object", properties = new { key = new { type = "string" }, value = new { type = "string" } }, required = new[] { "key", "value" } },
             IntegrationMode.Full,
             async a =>

@@ -97,14 +97,14 @@ returns image blocks unless you pass `destFile`.
 | Tool | Args | Purpose |
 |------|------|---------|
 | `ping` | — | Health + version + current mode. |
-| `get_state` | — | **Primary "eyes":** open archives (path, dirty, count), active archive, current entry, selected frame, open windows, settings. |
+| `get_state` | — | **Primary "eyes":** open archives (path, dirty, count, `saving`, `baselineLevel`), active archive, current entry, selected frame, open windows, settings. `archives[].baselineLevel` is the compression level that archive is assumed stored at (the setting when it was opened/reloaded, then each successful save's level): when it differs from `settings.compressionLevel`, the next save recompresses the whole archive. |
 | `list_entries` | `archive?`, `includeFrames?` | All entries: path, type, sizes, flags, dimensions (no decode). `includeFrames:true` also returns every sheet's **full frame table** — audits a whole archive's pivots in one call instead of a `get_frames` per sheet. |
 | `get_entry` | `path`, `includeText?` | One entry's details; text for data/json; frame table for sheets. |
 | `get_frames` | `path?` | Frame table `[{index,x,y,w,h,pivotX,pivotY}]` (defaults to current sheet). A bad path returns `{ok:false,error}` + `isError`, never a bare null. |
 | `screenshot` | `target?`, `destFile?` | PNG of `main` (default) / `animation` / `all` / a window-title substring. `destFile` **writes to disk** and returns `{ok,files:[{path,width,height}]}` instead of inline base64 — it is a disk write, so it needs **Full** mode and the path must end in `.png`. |
 | `open_archive` | `path`, `keyPath?` | Open a `.hba` from disk (this is how you open files). |
-| `close_archive` | `path` | Close by full path or base name (refuses if unsaved). |
-| `reload_archive` | `archive?`, `force?` | Re-open from disk, replacing the in-memory copy — the direct save-verification read (validates the trailer at open, and each entry's content hash as it decodes). Refuses if dirty unless `force` (Full only). |
+| `close_archive` | `path` | Close by full path or base name (refuses if unsaved). Releases the archive's file handles, so the file can be renamed or deleted from outside afterwards. |
+| `reload_archive` | `archive?`, `force?` | Re-open from disk, replacing the in-memory copy — the direct save-verification read (validates the trailer at open, and each entry's content hash as it decodes). Refuses if dirty unless `force` (Full only). The replaced copy's file handles are released, and `baselineLevel` is reset to the current `compressionLevel` setting. |
 | `quit` | `force?` | Graceful app exit — the ONLY sanctioned way to close the app (never taskkill). Refuses while a save is writing; refuses on unsaved changes unless `force` (Full only). Window closes ~0.4 s after the reply. |
 | `select_entry` | `path` | Show an entry in the viewer (like clicking it). |
 | `select_frame` | `index` | Select a frame of the current spritesheet. |
@@ -139,10 +139,10 @@ returns image blocks unless you pass `destFile`.
 | `replace_entry` | `path`, `sourceFilePath` | Replace content in place (images decode to RGBA + update dims). |
 | `rename_entry` | `oldPath`, `newPath` | Rename/move an entry or a folder prefix. |
 | `delete_entry` | `path` | Delete an entry or a whole folder prefix. |
-| `save_archive` | `archive?` | Durable atomic write (tmp + flush + swap; a kill leaves the complete old or new file, never a torn one — see the scoping note in §5). Returns disk proof: the number of `entries` written plus each file's path, byte size, and sha256 **re-read from disk**. Assert on `entries` to confirm an add/delete actually landed — byte size alone is not proof, since a re-save changes it through recompression anyway. Dirty clears only on success. |
+| `save_archive` | `archive?`, `recompress?` | Durable atomic write (tmp + flush + swap; a kill leaves the complete old or new file, never a torn one — see the scoping note in §5). Returns disk proof: the number of `entries` written plus each file's path, byte size, and sha256 **re-read from disk**, and `level` (the zstd level used) and `recompressed` (whether every entry was rewritten). Assert on `entries` to confirm an add/delete actually landed. Dirty clears only on success. By default unchanged entries are **copied as stored** and only new/changed ones are compressed, so a save of a big archive is fast; it recompresses **everything** when `settings.compressionLevel` differs from the archive's `baselineLevel`, or when `recompress:true` forces it. A refused save (corrupt entries) fails with `corruptEntries` — see §5. |
 | `extract_entry` | `path`, `destFile`, `format?` | Export one entry (images re-encoded png/webp; else raw). |
 | `extract_all` | `destDir`, `archive?` | Export the whole archive to a folder. |
-| `set_setting` | `key`, `value` | `autoSave`(bool), `compressionLevel`(1-22), `extractImageFormat`(png/webp), `backdrop`. |
+| `set_setting` | `key`, `value` | `autoSave`(bool), `compressionLevel`(1-22), `extractImageFormat`(png/webp), `backdrop`. `compressionLevel` is the level for **new and changed** entries on save; changing it makes the next save of each open archive recompress the whole archive (compare `archives[].baselineLevel`). |
 
 ---
 
@@ -175,6 +175,29 @@ returns image blocks unless you pass `destFile`.
   archive (`.hba` + `.hbap1…`) commits one file at a time, so a kill mid-sequence can leave a mixed
   set; that is *detected, never silently served* — every entry's content hash is verified on decode,
   so a stale part fails loudly, and a mixed set with differing part lengths is rejected at open.
+- **Save replies on the wire.** Success: `{"ok":true,"message":"...","entries":N,"level":9,"recompressed":false,"files":[{path,bytes,sha256}...]}`
+  (`level` and `recompressed` are always present on success, `false`/`9` included). Every failure is
+  `{"ok":false,"error":"..."}` with `isError`: no archive open (`no archive open to save.`), busy
+  (`save failed: A save of <name> is already writing to disk.` — nothing was started, the running save
+  is untouched), a general write failure (`Save failed: <reason>`), or a refusal (below).
+- **A refused save (corrupt entries) is not an interrupted save.** `save_archive` carries entries it
+  does not re-encode, and Hba.Core checks each one first. If any do not decode or match their content
+  hash, the save is refused **before touching anything**: reply
+  `{"ok":false,"error":"Save refused: 2 corrupt entries - remove or replace them, then save.","corruptEntries":[{"path":"...","error":"..."}]}`
+  (sorted by path). The file on disk is unchanged, no `.tmp` remains, the archive stays open and
+  dirty. Recovery: `delete_entry` or `replace_entry` **every** listed path, then `save_archive` once.
+  This is not the interrupted-save case, and nothing needs finishing. A save driven over MCP never opens
+  the UI's corrupt-entries window; the list is in the reply.
+- **Unreadable entries no longer crash the UI.** Selecting an entry whose payload cannot be read shows
+  `Could not read <path>: <reason>` in the viewer and the status bar (the entry stays selected, so
+  `delete_entry` / `replace_entry` still work). `select_entry` still replies `ok:true` ("Selected ...")
+  in that case, because the selection did happen; the read failure is visible in a `screenshot`, not in
+  the tool reply. To find the bad entries over MCP, attempt the save: the refusal lists them all.
+- **Compression level and saves.** A save is fast by default (unchanged entries are copied). To force a
+  full rewrite at the current level, pass `recompress:true`; to see whether the next plain save will
+  recompress anyway, compare `get_state` `archives[].baselineLevel` with `settings.compressionLevel`.
+  `baselineLevel` is set to the current setting when an archive is opened or reloaded, and to the used
+  level after each successful save. A level change by itself does not touch the file until a save.
 - **JSON path escaping.** Tool args are JSON — pass paths with **forward slashes** (`C:/dir/x.hba`) or
   escaped backslashes. Archive-targeting tools also accept the **base name** (e.g. `"x.hba"`), which
   sidesteps path escaping entirely.

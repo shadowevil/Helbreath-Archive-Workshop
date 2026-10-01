@@ -28,6 +28,11 @@ public sealed record ToolResult(IReadOnlyList<object> Content, bool IsError = fa
     // as bare prose (a script written against the success shape used to crash on the error shape).
     public static ToolResult Err(string message) =>
         new(new object[] { new { type = "text", text = JsonSerializer.Serialize(new { ok = false, error = message }, JsonOpts.Pretty) } }, true);
+
+    // A refused save: still {ok:false, error} with isError, plus the entries the library named as
+    // corrupt as structured data, so a caller never has to parse them out of the prose.
+    public static ToolResult ErrCorruptEntries(string message, IReadOnlyList<CorruptEntry> corruptEntries) =>
+        new(new object[] { new { type = "text", text = JsonSerializer.Serialize(new { ok = false, error = message, corruptEntries }, JsonOpts.Pretty) } }, true);
 }
 
 // One registered tool: its MCP name/description/JSON-Schema, the minimum mode that unlocks it, and
