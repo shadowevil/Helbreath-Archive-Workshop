@@ -45,9 +45,16 @@ from the portable doc, they win.
 
 ## Git, backups, changelogs (binding)
 
-- Branches are `wb-NN-<name>`. **Never commit on `master`.** Commit locally once a set is coherent,
-  built and verified. **Push or open a PR only when the user asks.** Never pull, `reset --hard`, force,
-  or rewrite history.
+- Branches are `wb-NN-<name>`. **Never commit on `master`.** Commit once a set is coherent, built and
+  verified.
+- **Branches land through PRs, and the PM merges them** (user rule, 2026-09-30: "yes from now on you
+  merge as needed, but work in branches and utilize PR's"). Push the `wb-NN-*` branch, open a GitHub PR
+  into `master` (`gh pr create`), and merge it once its change set is closed (built, verified, tickets
+  updated) with a merge commit (`gh pr merge --merge`). No separate go-ahead is needed, and nothing reaches
+  `master` except through a PR. Never pull, `reset --hard`, force, or rewrite history. Versions and releases
+  stay the user's call. After a PR merges, catch the local `master` up with
+  `git merge --ff-only origin/master`. Checked log-only by the hook rules `no-commit-on-master`,
+  `no-push-to-master` and `pr-merge-merge-commit` (`.claude/hooks/RULES.md`).
 - **Back up before modifying an existing file**. From PowerShell:
   `& .\src\tools\scripts\backup.ps1 save -Label <name> -Files a, b [-NewFiles c]`. Do not use
   `powershell -File`, which passes `a,b` as one path. Purge a set after the user confirms, or after

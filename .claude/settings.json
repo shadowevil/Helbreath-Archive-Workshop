@@ -10,6 +10,16 @@
             "timeout": 10
           }
         ]
+      },
+      {
+        "matcher": "Bash|PowerShell",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python \"$CLAUDE_PROJECT_DIR/.claude/hooks/pre_execute.py\" || exit 0",
+            "timeout": 5
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [

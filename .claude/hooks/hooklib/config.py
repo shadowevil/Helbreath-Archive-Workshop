@@ -15,3 +15,7 @@ MUTED = frozenset()
 
 # Set to 1 in the environment to skip every rule (the hooks then exit 0 immediately).
 DISABLE_ENV = "CLAUDE_PROJECT_HOOKS_DISABLE"
+
+# Branches that nothing may be committed, merged or pushed to directly: they move only by a
+# merged pull request (rules/execute/). Data, so a repo whose trunk is "main" lists it here.
+PROTECTED_BRANCHES = ("master", "main")

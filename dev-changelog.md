@@ -1,3 +1,21 @@
+## Land branches through PRs that the PM merges (branch wb-07-merge-via-prs)
+
+### Project
+
+**Changed**
+- New rule (user, 2026-09-30: "yes from now on you merge as needed, but work in branches and utilize PR's"; WB-0013). The PM pushes each `wb-NN-*` branch, opens a PR into `master` and merges it with a merge commit once the set is closed. Nothing reaches `master` except through a PR. Recorded in `CLAUDE.md` "Git, backups, changelogs", `.claude/docs/team_workflow.md` step 9 and `.claude/docs/tickets.md` sect. 7, replacing "push or open a PR only when the user asks".
+
+**Added**
+- Project hooks (`.claude/hooks/`), log-only, on `Bash|PowerShell` through a new entry point `pre_execute.py`:
+  - `no-commit-on-master`: commit, merge, cherry-pick, rebase, am or revert while this repo is on `master`. `merge --ff-only <remote>/master` is exempt.
+  - `no-push-to-master`: any push that can move `master`.
+  - `pr-merge-merge-commit`: `gh pr merge --squash` or `--rebase`.
+  - New library modules `hooklib/shell.py`, `gitcmd.py` and `gitrepo.py`.
+  - Two read-only reviews. Self-test: 5 rules, 268 cases, 0 failures. Replay: 4 true hits, 0 false positives. About 100 ms per shell call.
+- Tickets WB-0014 (dispose the Hba.Core `Archive` on close, reload and exit) and WB-0015 (offer `FinishSave` after an interrupted save), from hba-lib's cfb8317 notice.
+
+Summary: Project changes now land on `master` through pull requests the PM opens and merges. (2026-09-30)
+
 ## Record ticket system 1.2.1 (branch wb-06-ticket-system-1.2.1)
 
 ### Project

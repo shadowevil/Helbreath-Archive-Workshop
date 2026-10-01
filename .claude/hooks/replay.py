@@ -2,6 +2,10 @@
 
     python .claude/hooks/replay.py [--dir DIR] [--rule ID] [--samples N] [--all]
 
+Shell rules (Bash/PowerShell, rules/execute/) are replayed with the branch the transcript recorded
+for each call (`gitBranch`) and the call's own cwd, against CLAUDE_PROJECT_DIR as the project repo.
+Set CLAUDE_PROJECT_DIR to the project when replaying a staged copy of the hooks.
+
 DIR defaults to ~/.claude/projects/<slug of CLAUDE_PROJECT_DIR> and is searched recursively
 (sub-agent transcripts included) for tool calls. Prompt rules (UserPromptSubmit) are replayed on
 the top-level session files only: every prompt is fed to them with the clock set to the prompt's
@@ -32,6 +36,8 @@ def _ascii(text, limit=220):
 
 
 def tool_calls(path):
+    """(lineno, timestamp, tool, tool_input, cwd, git branch) for each tool call. cwd and the
+    branch are the session's own at that moment; the shell rules replay with them."""
     with open(path, encoding="utf-8", errors="replace") as fh:
         for lineno, line in enumerate(fh, 1):
             try:
@@ -45,7 +51,8 @@ def tool_calls(path):
                 continue
             for block in content:
                 if isinstance(block, dict) and block.get("type") == "tool_use":
-                    yield lineno, rec.get("timestamp") or "", block.get("name"), block.get("input")
+                    yield (lineno, rec.get("timestamp") or "", block.get("name"), block.get("input"),
+                           rec.get("cwd"), rec.get("gitBranch"))
 
 
 def _prompt_kind(rec):
@@ -155,11 +162,17 @@ def main(argv=None):
     hits = collections.defaultdict(list)
     n_calls, worst, total = 0, 0.0, 0.0
     for path in files:
-        for lineno, ts, tool, tool_input in tool_calls(path):
+        for lineno, ts, tool, tool_input, cwd, branch in tool_calls(path):
             n_calls += 1
             by_tool[tool] += 1
             t0 = time.perf_counter()
-            _call, found = runner.evaluate({"tool_name": tool, "tool_input": tool_input}, rules)
+            call = calls.classify({"tool_name": tool, "tool_input": tool_input,
+                                   "cwd": cwd if isinstance(cwd, str) else ""})
+            if "execute" in call.actions and isinstance(branch, str):
+                # The branch the session was on when it issued the call (the transcript records it);
+                # every branch name counts as existing, since the refs of that day are not known.
+                call.fake = {"repos": {call.root: {"branch": branch, "refs": None}}}
+            found = runner.evaluate_call(call, rules)
             dt = (time.perf_counter() - t0) * 1000.0
             total += dt
             worst = max(worst, dt)
@@ -176,7 +189,7 @@ def main(argv=None):
         after = [r for r in rows if since and r[0] >= since]
         print("")
         print("rule %s: %d hit(s)%s" % (rule.ID, len(rows),
-              " (%d on/after %s)" % (len(after), since) if since else ""))
+              " (%d before, %d on/after %s)" % (len(rows) - len(after), len(after), since) if since else ""))
         shown = rows if args.all else rows[:args.samples]
         for ts, fname, lineno, tool, evidence, tool_input in shown:
             print("  %s %s:%d %s | %s" % (ts or "-", fname[:12], lineno, tool, _ascii(evidence, 90)))

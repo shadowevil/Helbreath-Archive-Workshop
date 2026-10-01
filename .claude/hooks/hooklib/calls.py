@@ -3,6 +3,7 @@
 Actions (each maps to a directory under rules/):
   message - sends a message to another agent or session (SendMessage, a PreToolUse tool call)
   prompt  - the user submitted a prompt (the UserPromptSubmit event, no tool involved)
+  execute - runs a shell command (Bash or PowerShell, a PreToolUse tool call)
 A call can carry several actions; a rule runs when any of its ACTIONS is present. A new kind of
 action is a new branch in classify() plus a rules/<action>/ directory.
 
@@ -13,13 +14,14 @@ project root or fake file existence (the self-test does that on the Call it buil
 from . import paths
 
 MESSAGE_TOOLS = ("SendMessage",)
+EXECUTE_TOOLS = ("Bash", "PowerShell")
 PROMPT_EVENT = "UserPromptSubmit"
 MAX_TEXT = 1 << 20  # inspect at most 1 MiB of any one field
 
 
 class Call(object):
     __slots__ = ("tool", "input", "actions", "to", "message", "root", "fake_files",
-                 "event", "prompt", "session", "transcript", "fake")
+                 "event", "prompt", "session", "transcript", "fake", "command", "cwd", "cache")
 
     def __init__(self, tool, tool_input):
         self.tool = tool or ""
@@ -37,6 +39,9 @@ class Call(object):
         # "health": "up"|"down"|"foreign", "lines": [JSONL], "last_activity": epoch|None}.
         # A rule that would touch the clock, the network or a file uses it instead when present.
         self.fake = None
+        self.command = ""       # the shell command line (execute action)
+        self.cwd = ""           # the session's working directory when it ran (execute action)
+        self.cache = {}         # per-call memo shared by the rules (hooklib.gitcmd.analyse)
 
 
 def _text(value):
@@ -61,4 +66,9 @@ def classify(payload):
         call.message = _text(inp.get("message"))
         if call.message:
             call.actions.add("message")
+    if tool in EXECUTE_TOOLS:
+        call.command = _text(inp.get("command"))
+        call.cwd = _text(payload.get("cwd"))
+        if call.command:
+            call.actions.add("execute")
     return call

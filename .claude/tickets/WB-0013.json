@@ -1,0 +1,21 @@
+{
+  "id": "WB-0013",
+  "summary": "Record the merge-via-PRs rule and check whether a hook can enforce it",
+  "status": "in_progress",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "workflow",
+    "tooling"
+  ],
+  "author": "pm",
+  "created": "2026-09-30T23:56:03Z",
+  "updated": "2026-09-30T23:56:03Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "User rule, 2026-09-30: \"yes from now on you merge as needed, but work in branches and utilize PR's\" (after \"Merge as you need to. The git is yours\").\n\nRecorded in `CLAUDE.md` \"Git, backups, changelogs\", `.claude/docs/team_workflow.md` step 9 and `.claude/docs/tickets.md` sect. 7. It replaces \"Push or open a PR only when the user asks\" and \"Merging into master and pushing stay the user's call\".\n\nPer the rule-hook-agent skill, a hooks agent classifies whether a project hook can check it (for example `git commit` or `git merge` run while `master` is checked out, or a direct `git push origin master`), and builds it log-only if so. A read-only review follows before install.\n\n**Done when:** the rule is recorded, the hook question is answered (installed log-only, or classified not hookable with the reason), and this change lands on master through its own PR.\n"
+}
