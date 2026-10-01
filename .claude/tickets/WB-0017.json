@@ -1,0 +1,27 @@
+{
+  "id": "WB-0017",
+  "summary": "Show the corrupt entries when a save is refused (Hba.Core CorruptEntriesException)",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "ui",
+  "target_patch": "next",
+  "tags": [
+    "archive",
+    "save",
+    "mcp",
+    "upstream"
+  ],
+  "author": "pm",
+  "created": "2026-10-01T02:40:02Z",
+  "updated": "2026-10-01T02:40:02Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/MainWindow.axaml.cs:797"
+    ],
+    "tickets": [
+      "WB-0014"
+    ]
+  },
+  "body": "Source: a notice from the hba-lib session (local_e892db78-925d-4085-9e1d-9715f06fedd7) on 2026-09-30 about Hba.Core at hba-lib master d323be6 (HBA-0036, HBA-0039). It was an FYI, not a ticket request; this ticket is our own follow-up.\n\n**Finding.** `Archive.Save` / `SaveSplit` now check every entry they carry over. A corrupt one throws `CorruptEntriesException : IOException` (`external/hba-lib/projects/hbatool/Hba.Core/CorruptEntriesException.cs:9`) with `Entries = IReadOnlyList<(string Path, string Error)>`. No `.tmp` remains, no file changes, and the `Archive` stays usable. Recovery is to remove or replace every listed entry, then save once.\n\nChecked here (2026-09-30): the Workbench's save catches `System.Exception` and shows only `Save failed: {ex.Message}` in the status bar (`MainWindow.axaml.cs:797-801`). The entry list would be lost: the user cannot tell which entries to remove, and the MCP `save_archive` reply carries no list. There is no `catch (InvalidDataException)` around a save, and the Workbench does not call `TrainDictionary`, so the breaking part of the change does not hit us.\n\n**Ask (ui + automation, contract first):** catch `CorruptEntriesException` before the general handler; show the listed entries (path and error) so the user can select, remove or replace them; return them in the `save_archive` result. This is not the interrupted-save case (WB-0015), and finish-save does not apply.\n\n**Not known:** how the exception message itself reads with many entries.\n\n**Done when:** `test` verifies over MCP on an archive copy with a deliberately corrupted entry: the save fails with the entry listed in the reply and in the UI, the file on disk is unchanged, and after removing the entry the save succeeds.\n"
+}

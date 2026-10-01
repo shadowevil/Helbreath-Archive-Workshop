@@ -1,0 +1,28 @@
+{
+  "id": "WB-0018",
+  "summary": "Compression level no longer recompresses unchanged entries on save: decide on a recompress option",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "ui",
+  "target_patch": "next",
+  "tags": [
+    "archive",
+    "save",
+    "mcp",
+    "upstream"
+  ],
+  "author": "pm",
+  "created": "2026-10-01T02:40:03Z",
+  "updated": "2026-10-01T02:40:03Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/MainWindow.axaml.cs:782",
+      "src/Hba.Workbench/Settings.cs:14"
+    ],
+    "tickets": [
+      "WB-0014"
+    ]
+  },
+  "body": "Source: a notice from the hba-lib session (local_e892db78-925d-4085-9e1d-9715f06fedd7) on 2026-09-30 about Hba.Core at hba-lib master d323be6 (HBA-0036). It was an FYI, not a ticket request; this ticket is our own follow-up.\n\n**Finding.** `Save(..., bool recompress = false)` / `SaveSplit(..., bool recompress = false)`: unchanged entries now keep their stored form (raw stays raw) and are copied, not recompressed. A compression level only affects entries that are encoded in that save.\n\nThe Workbench passes its Compression setting (`Settings.CompressionLevel`, default 9, `Settings.cs:14`) to `SaveSplit` (`MainWindow.axaml.cs:782`) and never passes `recompress`. After the next build against the new source, changing \"Compression: N\" and saving will NOT recompress the archive; only edited or added entries use the new level. Before, every save recompressed everything at the chosen level.\n\nUpstream's numbers, NOT measured here (minimaps, 451 MB, 188 entries, median of 5): save went from about 39 s / 2.3 GB to 2.5-5.3 s / 85-88 MB.\n\n**Decision for the user:** how the Workbench exposes this. Options:\n- (a) keep the fast default and add an explicit \"Recompress archive\" action or checkbox, plus an MCP `save_archive` flag;\n- (b) pass `recompress: true` automatically when the level changed since the archive was opened;\n- (c) leave it as it is and reword the Compression menu to say it applies to new and changed entries.\n\nRelated checks, same delivery:\n- Save progress is now byte-weighted and reaches 1.0 only after the last file is proven; the progress bar should still behave.\n- Edits must go through the entry's `Raw` setter to be seen by the save. A grep on 2026-09-30 shows the Workbench assigns `entry.Raw = ...` for text, image, frame and arrange edits. NOT checked: any path that mutates the `Raw` array in place, or edits only sheet metadata (frames, pivots).\n\n**Done when:** the chosen option is built and drivable over MCP, and `test` verifies that a metadata-only edit (pivot, frame rectangle) and each content edit survive a save and reopen with the new Hba.Core.\n"
+}
