@@ -58,6 +58,8 @@
             <MenuItem Header="High (9)" Tag="9" Click="OnCompLevel" />
             <MenuItem Header="Maximum (19)" Tag="19" Click="OnCompLevel" />
           </MenuItem>
+          <MenuItem Name="RecompressItem" Header="Recompress archive" Click="OnRecompress"
+                    ToolTip.Tip="Save the active archive with every entry compressed again at the current Compression level." />
           <MenuItem Name="ExtractFormatItem" Header="Extract images as: PNG">
             <MenuItem Header="PNG (lossless)" Tag="png" Click="OnExtractFormat" />
             <MenuItem Header="WebP (smaller)" Tag="webp" Click="OnExtractFormat" />

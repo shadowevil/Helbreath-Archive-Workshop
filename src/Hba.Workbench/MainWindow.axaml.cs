@@ -35,6 +35,7 @@ public partial class MainWindow : Window
     private SpriteCanvas? _currentCanvas;
     private FrameEditorView? _currentFrameEditor;
     private AnimationWindow? _animationWindow;
+    private CorruptEntriesDialog? _corruptDialog; // the open list of a refused save's corrupt entries
     private Entry? _currentEntry;
     private bool _forceClose;
     private int _savesInFlight;  // saves currently writing to disk (blocks window close)
@@ -90,7 +91,16 @@ public partial class MainWindow : Window
         KeyUp += OnGlobalKeyUp;
 
         InitIntegration();
-        Closed += (_, _) => _integration?.Dispose();
+        Closed += (_, _) =>
+        {
+            _integration?.Dispose();
+            // An open Archive holds its files open. OnClosing lets the window die only once every
+            // save has drained, so nothing is writing through these handles any more.
+            foreach (var owner in _open)
+            {
+                ReleaseArchive(owner);
+            }
+        };
 
         // Only the primary instance reaches here (secondaries forward + exit in Program.Main), so it
         // hosts the pipe server that later launches forward files to.
@@ -555,13 +565,15 @@ public partial class MainWindow : Window
     // Returns true on success; on failure the reason is left in StatusText.
     private bool LoadArchive(string path)
     {
+        Archive? archive = null;
         try
         {
-            var archive = Archive.Open(path, _key);
+            archive = Archive.Open(path, _key);
             var owner = new OpenArchive(path, archive, _key)
             {
                 BaseName = System.IO.Path.GetFileName(path),
                 CleanHash = ComputeStateHash(archive),
+                BaselineLevel = _settings.CompressionLevel,
                 // A spanned archive reports its own cap; otherwise fall back to the global default.
                 Split = archive.IsSpanned
                     ? new SplitConfig(true, (int)System.Math.Max(1, archive.PartSizeBytes / (1024 * 1024)))
@@ -588,9 +600,11 @@ public partial class MainWindow : Window
                 // its undo stacks) would now be aimed at a detached copy: edits would appear to
                 // succeed, show up in reads that follow the same pointer, and then be silently
                 // dropped by a save, which serialises whatever is in _open. Retarget them here.
-                DetachOwner(_open[existing], owner);
+                var old = _open[existing];
+                DetachOwner(old, owner);
                 _open[existing] = owner;
                 _roots[existing] = root;
+                ReleaseArchive(old); // the replaced copy's file handles; nothing points at it any more
             }
             else
             {
@@ -602,8 +616,22 @@ public partial class MainWindow : Window
         }
         catch (System.Exception ex)
         {
+            archive?.Dispose(); // opened but never added to the workspace: do not leave its files held
             StatusText.Text = $"Could not open: {ex.Message}";
             return false;
+        }
+    }
+
+    // Closes the file handles of an archive that has left the workspace (closed, replaced by a
+    // reload, or the app is exiting). An opened Hba.Core Archive holds its files open until Dispose.
+    // While a save of it is still writing, the handles are left alone: the save reads the old files
+    // through them and re-points the archive at the new ones, so SaveArchiveAsync releases them
+    // itself once the save has finished. Dispose is idempotent.
+    private static void ReleaseArchive(OpenArchive owner)
+    {
+        if (!owner.Saving)
+        {
+            owner.Archive.Dispose();
         }
     }
 
@@ -620,6 +648,10 @@ public partial class MainWindow : Window
         if (ReferenceEquals(_activeOwner, old))
         {
             _activeOwner = replacement;
+        }
+        if (_corruptDialog is { } dialog && ReferenceEquals(dialog.Archive, old))
+        {
+            dialog.Close(); // its "Go to entry" would aim at the departing archive
         }
         // If the viewer is showing an entry from the departing archive, tear the view down: its
         // canvas / frame editor / animation window all hold that Entry by reference.
@@ -755,19 +787,32 @@ public partial class MainWindow : Window
     // the clean fingerprint, and refreshes its subtree. Returns what the save durably wrote (1 .hba
     // + any .hbap parts) plus its re-read disk proof, or null on failure/busy - the dirty flag
     // clears only on success, so a failed or interrupted save keeps reporting dirty.
-    private async System.Threading.Tasks.Task<SaveOutcome?> SaveArchiveAsync(OpenArchive owner)
+    //
+    // An ordinary save copies every unchanged entry as it is stored; only new and changed entries
+    // are encoded, at the Compression level. The whole archive is recompressed when `recompress`
+    // asks for it (the Recompress archive action) or when the Compression level differs from the
+    // level this archive was opened / last saved with (owner.BaselineLevel).
+    //
+    // `interactive` false (a save driven over MCP) shows no dialog: nothing may block the reply.
+    // The outcome is always left on the owner: LastSaveLevel / LastSaveRecompressed on success,
+    // LastSaveFailure on failure.
+    private async System.Threading.Tasks.Task<SaveOutcome?> SaveArchiveAsync(
+        OpenArchive owner, bool recompress = false, bool interactive = true)
     {
         if (owner.Saving)
         {
             StatusText.Text = $"A save of {owner.BaseName} is already writing to disk.";
             return null;
         }
+        owner.LastSaveFailure = null;
         int level = _settings.CompressionLevel;
+        bool recompressAll = recompress || level != owner.BaselineLevel;
         // Splitting off => one huge part max, so SaveSplit writes a single .hba (and cleans up any
         // stale sidecars from a previous split). Splitting on => cap each file at PartSizeMB.
         long partMax = owner.Split.Enabled ? (long)owner.Split.PartSizeMB * 1024 * 1024 : long.MaxValue;
         string sizeNote = owner.Split.Enabled ? $", <={owner.Split.PartSizeMB}MB parts" : "";
-        StatusText.Text = $"Saving {System.IO.Path.GetFileName(owner.Path)} (level {level}{sizeNote})...";
+        string recompressNote = recompressAll ? ", recompressing every entry" : "";
+        StatusText.Text = $"Saving {System.IO.Path.GetFileName(owner.Path)} (level {level}{recompressNote}{sizeNote})...";
         SaveProgress.Value = 0;
         SaveProgress.IsVisible = true;
         var progress = new System.Progress<double>(p => SaveProgress.Value = p * 100);
@@ -779,7 +824,7 @@ public partial class MainWindow : Window
         try
         {
             written = await System.Threading.Tasks.Task.Run(
-                () => owner.Archive.SaveSplit(owner.Path, partMax, owner.Key, level, progress));
+                () => owner.Archive.SaveSplit(owner.Path, partMax, owner.Key, level, progress, recompress: recompressAll));
             // Re-read the swapped files for the caller's disk proof while STILL holding the save
             // guard: released early, a concurrent save could swap different bytes underneath and the
             // "proof" would describe someone else's write.
@@ -794,24 +839,58 @@ public partial class MainWindow : Window
                 proofNote = $"saved, but the disk proof could not be read back: {ex.Message}";
             }
         }
+        catch (CorruptEntriesException ex)
+        {
+            // The save refused before touching any file: entries it had to carry over do not decode
+            // or do not match their content hash. The archive in memory stays usable and dirty;
+            // removing or replacing every listed entry makes it saveable again.
+            SaveProgress.IsVisible = false;
+            var corrupt = ex.Entries.Select(c => new CorruptEntry(c.Path, c.Error)).ToList();
+            string message = $"Save refused: {corrupt.Count} corrupt {(corrupt.Count == 1 ? "entry" : "entries")} - remove or replace them, then save.";
+            owner.LastSaveFailure = new SaveFailure(message, corrupt);
+            StatusText.Text = message;
+            if (interactive && _open.Contains(owner))
+            {
+                ShowCorruptEntries(owner, corrupt);
+            }
+            return null;
+        }
         catch (System.Exception ex)
         {
             SaveProgress.IsVisible = false;
-            StatusText.Text = $"Save failed: {ex.Message}";
+            string message = $"Save failed: {ex.Message}";
+            owner.LastSaveFailure = new SaveFailure(message, null);
+            StatusText.Text = message;
             return null;
         }
         finally
         {
             owner.Saving = false;
             _savesInFlight--;
+            if (!_open.Contains(owner))
+            {
+                // Closed or replaced while this save was writing: ReleaseArchive left the handles
+                // to the save, so they are let go here (also the ones the save re-pointed it at).
+                owner.Archive.Dispose();
+            }
         }
         SaveProgress.IsVisible = false;
+        owner.BaselineLevel = level;
+        owner.LastSaveLevel = level;
+        owner.LastSaveRecompressed = recompressAll;
+        if (_corruptDialog is { } stale && ReferenceEquals(stale.Archive, owner))
+        {
+            stale.Close(); // the entries it listed are gone or replaced: this save carried none of them
+        }
         if (written.Count > 1)
         {
             StatusText.Text = $"Saved {System.IO.Path.GetFileName(owner.Path)} across {written.Count} files (1 .hba + {written.Count - 1} .hbap parts)";
         }
-        // Saving materialized every entry (compression reads them all); drop the reloadable ones
-        // again so a big archive returns to its lean, just-opened footprint after a save.
+        // The save itself no longer leaves anything resident (it copies unchanged entries without
+        // decoding them, and drops what it read to encode). Entries that were ALREADY resident stay
+        // so - every entry edited since the last save holds its payload in memory - and now that they
+        // are on disk they are reloadable, so drop them and return a big archive to its lean,
+        // just-opened footprint. Viewers and undo snapshots hold their own references to the bytes.
         owner.Archive.UnloadAll();
         owner.CleanHash = ComputeStateHash(owner.Archive);
         RefreshRoot(owner);
@@ -819,6 +898,89 @@ public partial class MainWindow : Window
         UpdateStatus();
         return new SaveOutcome(written, proof, proofNote);
     }
+
+    // Shows (or refreshes) the list of entries a refused save named as corrupt. Not modal: the
+    // user works through the list in the tree - Go to entry, then Delete or Replace - while it
+    // stays up, and an auto-save that is refused again only refreshes the list.
+    private void ShowCorruptEntries(OpenArchive owner, System.Collections.Generic.IReadOnlyList<CorruptEntry> entries)
+    {
+        if (_corruptDialog is { } open && ReferenceEquals(open.Archive, owner))
+        {
+            open.SetEntries(entries);
+            return;
+        }
+        _corruptDialog?.Close();
+        var dialog = new CorruptEntriesDialog(owner, entries, path => StatusText.Text = RevealEntry(owner, path).Msg);
+        _corruptDialog = dialog;
+        dialog.Closed += (_, _) => { if (ReferenceEquals(_corruptDialog, dialog)) _corruptDialog = null; };
+        dialog.Show(this);
+    }
+
+    // Selects an entry's node in the explorer, expanding its folders so it is on screen - a tree
+    // click by path. Returns (ok, message).
+    private (bool Ok, string Msg) RevealEntry(OpenArchive owner, string path)
+    {
+        if (!_open.Contains(owner))
+        {
+            return (false, $"{owner.BaseName} is no longer open.");
+        }
+        var chain = new List<TreeNode>();
+        if (!FindNodeChain(owner.Root, path, chain))
+        {
+            return (false, $"{path} is no longer in {owner.BaseName}.");
+        }
+        owner.Root.IsExpanded = true;
+        for (int i = 0; i < chain.Count - 1; i++)
+        {
+            chain[i].IsExpanded = true;
+        }
+        Explorer.SelectedItem = chain[^1]; // drives OnEntrySelected -> ShowEntry, like a click
+        return (true, $"Selected {path}.");
+    }
+
+    // Depth-first search for the leaf node of the entry at `path`; fills `chain` with the nodes
+    // from the first level under `node` down to that leaf.
+    private static bool FindNodeChain(TreeNode node, string path, List<TreeNode> chain)
+    {
+        foreach (var child in node.Children)
+        {
+            chain.Add(child);
+            if (child.Entry is not null && !child.IsFrame && child.Entry.Path == path)
+            {
+                return true;
+            }
+            // Only folders on the way to `path` can hold it; a sheet's frame children never do.
+            if (child.Entry is null && !child.IsManifest && path.StartsWith(child.FullPath + "/", System.StringComparison.Ordinal)
+                && FindNodeChain(child, path, chain))
+            {
+                return true;
+            }
+            chain.RemoveAt(chain.Count - 1);
+        }
+        return false;
+    }
+
+    // Saves an archive with every entry encoded again at the current Compression level, even when
+    // it has no unsaved changes (Tools > Recompress archive, and the archive root's context menu).
+    private async void RecompressOwner(OpenArchive? owner)
+    {
+        if (owner is null || !_open.Contains(owner))
+        {
+            StatusText.Text = "Select an archive to recompress.";
+            return;
+        }
+        if (owner.Saving)
+        {
+            StatusText.Text = $"A save of {owner.BaseName} is already writing to disk.";
+            return;
+        }
+        if (await SaveArchiveAsync(owner, recompress: true) is not null)
+        {
+            StatusText.Text = $"Recompressed {owner.BaseName} at level {owner.LastSaveLevel}";
+        }
+    }
+
+    private void OnRecompress(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => RecompressOwner(_activeOwner);
 
     // Reads back every file a save just swapped into place and hashes it, so a caller can verify
     // the bytes that actually landed on disk without reopening the archive.
@@ -950,7 +1112,13 @@ public partial class MainWindow : Window
             _settings.CompressionLevel = level;
             _settings.Save();
             UpdateCompressionHeader();
-            StatusText.Text = level >= 15 ? $"Compression level {level} (max ratio, slow saves)" : $"Compression level {level}";
+            // The level is used for new and changed entries. An archive opened / last saved at
+            // another level is recompressed in full by its next save (SaveArchiveAsync).
+            bool pending = _open.Any(o => o.BaselineLevel != level);
+            string slow = level >= 15 ? " (max ratio, slow)" : "";
+            StatusText.Text = pending
+                ? $"Compression level {level}{slow}: the next save recompresses the whole archive at this level."
+                : $"Compression level {level}{slow}: applies to new and changed entries on save.";
         }
     }
 
@@ -959,6 +1127,9 @@ public partial class MainWindow : Window
         if (CompressionItem is not null)
         {
             CompressionItem.Header = $"Compression: {_settings.CompressionLevel}";
+            ToolTip.SetTip(CompressionItem,
+                "The level used for new and changed entries when an archive is saved; unchanged entries are copied as stored.\n" +
+                "Changing the level makes the next save recompress the whole archive at the new level.");
         }
     }
 
@@ -1007,7 +1178,9 @@ public partial class MainWindow : Window
     }
 
     // Per-level compression throughput (raw MB/s), derived from a measured benchmark on the
-    // item set. Estimated save time = rawBytes / throughput, scaled to the archive being saved.
+    // item set. Estimated time = rawBytes / throughput, scaled to the archive being saved. That is
+    // the cost of a FULL recompress (every entry encoded again); an ordinary save only encodes new
+    // and changed entries and copies the rest.
     private static readonly (int Level, string Name, double MBps)[] CompLevels =
     {
         (1, "Fastest", 190.0),
@@ -1025,8 +1198,10 @@ public partial class MainWindow : Window
         return $"~{secs / 60:0.#}m";
     }
 
-    // When the Compression submenu opens, label each level with an estimated save time for the
-    // archive currently being worked on (its uncompressed size).
+    // When the Compression submenu opens, label each level with the estimated time to recompress
+    // the archive currently being worked on (its uncompressed size) at that level: what the next
+    // save costs after picking a level other than the one the archive is stored at, and what
+    // Recompress archive costs at the current one ("*" marks the current setting).
     private void OnCompressionOpened(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
         var owner = _activeOwner ?? _open.FirstOrDefault();
@@ -1040,7 +1215,7 @@ public partial class MainWindow : Window
             if (mi.Tag is string tag && int.TryParse(tag, out int level))
             {
                 var spec = CompLevels.First(c => c.Level == level);
-                string estimate = raw > 0 ? $"   {EstimateSaveText(spec.MBps, raw)}" : "";
+                string estimate = raw > 0 ? $"   recompress {EstimateSaveText(spec.MBps, raw)}" : "";
                 string mark = level == _settings.CompressionLevel ? "  *" : "";
                 mi.Header = $"{spec.Name} ({level}){estimate}{mark}";
             }
@@ -1187,12 +1362,12 @@ public partial class MainWindow : Window
                 return;
             }
         }
-        _open.Clear();
-        _roots.Clear();
-        TabStrip.IsVisible = false;
-        Breadcrumb.IsVisible = false;
-        UpdateStatus();
-        ShowPlaceholder("Open a .hba archive to browse its contents.");
+        // Each archive leaves through RemoveArchive, so its undo stacks, the active pointer and the
+        // viewer are detached and its file handles are closed.
+        foreach (var owner in _open.ToList())
+        {
+            RemoveArchive(owner);
+        }
     }
 
     private void OnEntrySelected(object? sender, SelectionChangedEventArgs e)
@@ -1252,7 +1427,21 @@ public partial class MainWindow : Window
         _currentFrameEditor = null;
         _currentEntry = entry;
         BreadcrumbActions.Content = null;
-        ViewerHost.Content = BuildBody(entry, owner);
+        try
+        {
+            ViewerHost.Content = BuildBody(entry, owner);
+        }
+        catch (System.Exception ex)
+        {
+            // The payload is read from the file and hash-checked on first access, so a corrupt entry
+            // fails here - and "Go to entry" on a refused save's list leads straight to one. It stays
+            // selected (the tree's Delete / Replace still work on it); only the viewer is empty.
+            _currentCanvas = null;
+            _currentFrameEditor = null;
+            BreadcrumbActions.Content = null;
+            ShowPlaceholder($"Could not read {entry.Path}: {ex.Message}");
+            StatusText.Text = $"Could not read {entry.Path}: {ex.Message}";
+        }
     }
 
     // Image / spritesheet viewer: a render-mode bar (nearest by default) over the canvas,
@@ -1405,6 +1594,7 @@ public partial class MainWindow : Window
                     return;
                 }
                 entry.Raw = System.Text.Encoding.UTF8.GetBytes(editor.Document.Text);
+                entry.ContentHash = Hba.Core.Hashing.HashContent(entry.Raw);
                 SaveOwner(owner);
                 StatusText.Text = $"Saved {entry.Path}";
             }
@@ -1695,6 +1885,7 @@ public partial class MainWindow : Window
         else if (node.IsArchiveRoot)
         {
             menu.Items.Add(Mi("Save", () => { if (node.Owner is not null) SaveOwner(node.Owner); }));
+            menu.Items.Add(Mi("Recompress archive", () => RecompressOwner(node.Owner)));
             menu.Items.Add(new Separator());
             menu.Items.Add(Mi("Add File...", () => AddFile(node)));
             menu.Items.Add(Mi("New Folder...", () => NewFolder(node)));
@@ -1783,8 +1974,16 @@ public partial class MainWindow : Window
         {
             return;
         }
-        await System.IO.File.WriteAllBytesAsync(file.Path.LocalPath, entry.Raw);
-        StatusText.Text = $"Extracted {entry.Path}";
+        try
+        {
+            await System.IO.File.WriteAllBytesAsync(file.Path.LocalPath, entry.Raw);
+            StatusText.Text = $"Extracted {entry.Path}";
+        }
+        catch (System.Exception ex)
+        {
+            // A corrupt entry, an archive closed while the picker was up, or an unwritable target.
+            StatusText.Text = $"Extract failed: {ex.Message}";
+        }
     }
 
     private async void ExtractFolder(TreeNode node)
@@ -1807,32 +2006,48 @@ public partial class MainWindow : Window
         string imgFmt = BitmapUtil.NormalizeImageFormat(_settings.ExtractImageFormat);
         int count = 0;
         int images = 0;
-        foreach (var e in owner.Archive.Entries())
+        try
         {
-            if (prefix.Length > 0 && !e.Path.StartsWith(prefix))
+            foreach (var e in owner.Archive.Entries())
             {
-                continue;
-            }
-            string rel = prefix.Length > 0 ? e.Path.Substring(prefix.Length) : e.Path;
+                if (prefix.Length > 0 && !e.Path.StartsWith(prefix))
+                {
+                    continue;
+                }
+                if (!_open.Contains(owner))
+                {
+                    // Closed (or replaced by a reload) during an await below: its files are
+                    // released, so the remaining payloads can no longer be read.
+                    StatusText.Text = $"Extract stopped after {count} entries: {owner.BaseName} was closed.";
+                    return;
+                }
+                string rel = prefix.Length > 0 ? e.Path.Substring(prefix.Length) : e.Path;
 
-            byte[] bytes;
-            if (IsExtractableImage(e, out int w, out int h))
-            {
-                // Give images a real extension so the extracted tree is directly viewable.
-                rel = rel + "." + imgFmt;
-                bytes = BitmapUtil.EncodeRgba(e.Raw, w, h, imgFmt);
-                images++;
-            }
-            else
-            {
-                bytes = e.Raw;
-            }
+                byte[] bytes;
+                if (IsExtractableImage(e, out int w, out int h))
+                {
+                    // Give images a real extension so the extracted tree is directly viewable.
+                    rel = rel + "." + imgFmt;
+                    bytes = BitmapUtil.EncodeRgba(e.Raw, w, h, imgFmt);
+                    images++;
+                }
+                else
+                {
+                    bytes = e.Raw;
+                }
 
-            string dest = System.IO.Path.Combine(outRoot, rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
-            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest)!);
-            await System.IO.File.WriteAllBytesAsync(dest, bytes);
-            e.Unload(); // keep folder extraction of a huge archive from resident-decoding everything
-            count++;
+                string dest = System.IO.Path.Combine(outRoot, rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest)!);
+                await System.IO.File.WriteAllBytesAsync(dest, bytes);
+                e.Unload(); // keep folder extraction of a huge archive from resident-decoding everything
+                count++;
+            }
+        }
+        catch (System.Exception ex)
+        {
+            // A corrupt entry (its payload is hash-checked as it is read) or an unwritable target.
+            StatusText.Text = $"Extract failed after {count} entries: {ex.Message}";
+            return;
         }
         StatusText.Text = $"Extracted {count} entries ({images} images as {imgFmt.ToUpperInvariant()}) to {outRoot}";
     }
@@ -3108,6 +3323,7 @@ public partial class MainWindow : Window
             _open.RemoveAt(idx);
             _roots.RemoveAt(idx);
         }
+        ReleaseArchive(owner); // its file handles: the files can now be renamed or deleted from outside
         TabStrip.IsVisible = false;
         Breadcrumb.IsVisible = false;
         ShowPlaceholder(_open.Count == 0 ? "Open a .hba archive to browse its contents." : "Select an entry to inspect it.");

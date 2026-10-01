@@ -55,7 +55,7 @@ public interface IAutomationHost
     Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath);
     Task<ActionResult> RenameEntryAsync(string oldPath, string newPath);
     Task<ActionResult> DeleteEntryAsync(string path);
-    Task<SaveReport> SaveAsync(string? archivePath);
+    Task<SaveReport> SaveAsync(string? archivePath, bool recompress);
     Task<ActionResult> ExtractEntryAsync(string path, string destFile, string? format);
     Task<ActionResult> ExtractAllAsync(string? archivePath, string destDir);
     Task<ActionResult> SetSettingAsync(string key, string value);

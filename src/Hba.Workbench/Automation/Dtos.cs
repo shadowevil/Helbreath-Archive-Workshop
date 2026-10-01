@@ -18,7 +18,12 @@ public sealed record AppState(
     IReadOnlyList<WindowInfo> Windows,
     SettingsInfo Settings);
 
-public sealed record ArchiveInfo(string Path, string BaseName, bool Dirty, int EntryCount, bool Spanned, bool Saving);
+// BaselineLevel is the compression level the archive is assumed stored at (the setting when it was
+// opened / reloaded, then the level of each successful save). A save at a different
+// settings.compressionLevel recompresses the whole archive, so an agent compares the two to know
+// whether the next save will be a full recompress.
+public sealed record ArchiveInfo(
+    string Path, string BaseName, bool Dirty, int EntryCount, bool Spanned, bool Saving, int BaselineLevel = 0);
 
 // Frames is populated only when the caller asks for it (list_entries includeFrames:true); the
 // null-ignoring serializer keeps it off the wire otherwise, so existing callers see no change.
@@ -46,7 +51,13 @@ public sealed record SavedFile(string Path, long Bytes, string Sha256);
 // Entries is the number of entries actually serialised into the file. Bytes and a hash prove WHICH
 // bytes landed; this proves WHAT is in them, so a caller can assert that the thing it just added is
 // accounted for rather than trusting an "ok".
-public sealed record SaveReport(bool Ok, string Message, IReadOnlyList<SavedFile>? Files, int Entries = 0);
+//
+// Level and Recompressed describe the completed save (the level it encoded at, and whether it
+// recompressed every entry rather than copying unchanged ones); they are meaningful only when Ok.
+// CorruptEntries is set only on a save Hba.Core refused for corrupt entries.
+public sealed record SaveReport(
+    bool Ok, string Message, IReadOnlyList<SavedFile>? Files, int Entries = 0,
+    int Level = 0, bool Recompressed = false, IReadOnlyList<CorruptEntry>? CorruptEntries = null);
 
 // What a completed durable save produced, as returned by MainWindow.SaveArchiveAsync: the files it
 // swapped into place, their re-read disk proof (null only if the proof read itself failed - the save

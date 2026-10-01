@@ -1,94 +1,58 @@
-## Upgrade the ticket system to 1.2.2 (branch wb-08-ticket-system-1.2.2)
+## Faster saves that copy unchanged entries, a recompress action, and damaged entries listed when a save is refused
 
-### Project
+### UI
 
-**Changed**
-- `src/tools/tickets/tickets.py` taken from Ticket Master's 1.2.2 (WB-0016); it is the only tool file whose content changed.
-  - `new` creates exclusively and moves to the next id on a race.
-  - `set` writes temp-then-replace.
-  - A line break in a summary or target is refused.
-  - New `import` mode, for migrations only.
-- Icons re-baked after the whole-folder copy; byte-identical.
-- `.gitignore`: `.claude/tickets/*.tmp`.
-- `.claude/docs/tickets.md`: the version line, the summary rule, `import`, and "read the id from `created <id>`".
-- `tickets` skill: the version row is set to 1.2.2. One read-only review: PASS WITH NOTES (info only).
-- Verified: `validate` OK (16 tickets); viewer marker and title unchanged; `release.py identify` gives 1.2.2 with 14/14 product files matching and the skill settings-only.
-
-Summary: Project runs ticket system 1.2.2, with a safer ticket writer; nothing visible changes. (2026-09-30)
-
-## Land branches through PRs that the PM merges (branch wb-07-merge-via-prs)
-
-### Project
-
-**Changed**
-- New rule (user, 2026-09-30: "yes from now on you merge as needed, but work in branches and utilize PR's"; WB-0013). The PM pushes each `wb-NN-*` branch, opens a PR into `master` and merges it with a merge commit once the set is closed. Nothing reaches `master` except through a PR. Recorded in `CLAUDE.md` "Git, backups, changelogs", `.claude/docs/team_workflow.md` step 9 and `.claude/docs/tickets.md` sect. 7, replacing "push or open a PR only when the user asks".
+**Fixed**
+- An archive's file handles are released on close, reload, Close All and exit through `ReleaseArchive` (`MainWindow.axaml.cs`), now that Hba.Core's lazy `Archive` holds its files open and is `IDisposable` (WB-0014); a save in flight keeps them until it finishes.
+- File > Close All now goes through `RemoveArchive` for each archive instead of clearing `_open`, so the active pointer, the on-screen entry and the undo stacks are detached.
+- `ShowEntry` shows `Could not read <path>: <reason>` for an entry whose payload cannot be read instead of throwing.
+- `ExtractFolder` and `ExtractEntry` report a read failure or a closed archive instead of throwing.
+- `LoadArchive` disposes an archive that opened but failed before it was added.
 
 **Added**
-- Project hooks (`.claude/hooks/`), log-only, on `Bash|PowerShell` through a new entry point `pre_execute.py`:
-  - `no-commit-on-master`: commit, merge, cherry-pick, rebase, am or revert while this repo is on `master`. `merge --ff-only <remote>/master` is exempt.
-  - `no-push-to-master`: any push that can move `master`.
-  - `pr-merge-merge-commit`: `gh pr merge --squash` or `--rebase`.
-  - New library modules `hooklib/shell.py`, `gitcmd.py` and `gitrepo.py`.
-  - Two read-only reviews. Self-test: 5 rules, 268 cases, 0 failures. Replay: 4 true hits, 0 false positives. About 100 ms per shell call.
-- Tickets WB-0014 (dispose the Hba.Core `Archive` on close, reload and exit) and WB-0015 (offer `FinishSave` after an interrupted save), from hba-lib's cfb8317 notice.
-
-Summary: Project changes now land on `master` through pull requests the PM opens and merges. (2026-09-30)
-
-## Record ticket system 1.2.1 (branch wb-06-ticket-system-1.2.1)
-
-### Project
+- `SaveArchiveAsync(OpenArchive owner, bool recompress = false, bool interactive = true)`, with `OpenArchive.BaselineLevel`, `LastSaveLevel`, `LastSaveRecompressed` and `LastSaveFailure`, and the records `CorruptEntry` and `SaveFailure` in `OpenArchive.cs` (the contract `MainWindow.Automation.cs` calls).
+- "Recompress archive" in the Tools menu (`RecompressItem`) and on the archive root's context menu, which saves with `recompress: true` even when the archive is clean (WB-0018).
+- `CorruptEntriesDialog` (non-modal, `CorruptEntriesList`, `GoToEntryButton`) and `RevealEntry` for a save refused with `Hba.Core.CorruptEntriesException` (WB-0017).
 
 **Changed**
-- `tickets` skill: the version row is set to 1.2.1 (WB-0012). The release changes only the optional hooks' self-test (B35), which we don't install, so nothing else was copied. One read-only review: PASS. `.claude/docs/tickets.md` gets the same version line.
-- Verified: `release.py identify` gives 1.2.1 with 14/14 product files matching and the skill settings-only.
+- A save passes `recompress` to `Archive.SaveSplit` and recompresses the whole archive when the Compression level differs from the level the archive was opened or last saved with; otherwise unchanged entries are copied (WB-0018).
+- The Compression menu, its tooltip and the save status line say what the level applies to and when a save recompresses.
+- The post-save `UnloadAll()` stays, with its comment corrected: it returns entries edited before the save to disk-backed.
+- `SaveText` refreshes `ContentHash`.
 
-Summary: Project records ticket system 1.2.1; nothing visible changes. (2026-09-30)
+### Automation
 
-## Upgrade the ticket system to 1.2.0 (branch wb-05-ticket-system-1.2.0)
-
-### Project
-
-**Changed**
-- Ticket tool (`src/tools/tickets/`) replaced whole with Ticket Master's 1.2.0 (WB-0011). It ships our two notes: B29, the skill's trigger phrases, and B30, section names mapped by the Settings row. It also adds an optional `icon_color` (ours stays the default `#007acc`; icons byte-identical), `identify` reading `tool_dir`, and stricter value checks.
-- `.claude/docs/tickets.md`: `icon_color` and `tool_dir` rows, the icon wording, and a note that our section numbers are mapped by the skill's Rules doc row.
-- `tickets` skill: 1.2.0 text taken whole with our Settings rows, the version row 1.2.0, and the Rules doc row mapping peer exchange = sect. 6 and ticket-system = sect. 7. One read-only review: PASS.
-- `.gitattributes`: LF for the ticket tool, skill, hooks and tickets, and binary for the icons (B33).
-- Verified: title and `/api/health` marker unchanged; `validate` OK (11 tickets); `release.py identify` gives 1.2.0 with 14/14 product files matching and the skill settings-only.
-
-Summary: Project runs ticket system 1.2.0; the board looks and answers as before, and the skill triggers on more plain requests. (2026-09-30)
-
-## Upgrade the ticket system to 1.1.0 (branch wb-04-ticket-system-1.1.0)
-
-### Project
-
-**Changed**
-- Ticket tool (`src/tools/tickets/`) replaced whole with Ticket Master's 1.1.0 (WB-0010). It is config-driven, so our 1.0.0 hand edits are gone. `lib/` was refreshed (same marked 18.0.14 and DOMPurify 3.4.16), and our `lib/README.md` is kept. Icons re-baked (`WB`; the W glyph is drawn slightly differently).
-- `.claude/tickets/config.json` pins what 1.0.0 hard-wired: `store_name` "Workbench" (title kept as "Workbench Tickets"), `short_name`, `viewer_port` 18490, `viewer_service` `workbench-tickets`, `theme_key` and `server_version`.
-- `ticket.schema.json`: new status `in_review`.
-- `.claude/docs/tickets.md` merged with the 1.1.0 template, keeping our section numbers:
-  - `config.json` keys, `in_review`, `--append-body-file`, and the SVG/MathML stripping;
-  - the peer table with absolute tickets folders, and the outgoing procedure (sect. 6);
-  - the ticket-system rules (sect. 7);
-  - role limits (sect. 5).
-- `tickets` skill: 1.1.0 text taken whole, with only our Settings rows filled in; one read-only review, PASS WITH NOTES. Our local rules moved to the rules doc, `.claude/agents/test.md` (new tickets only) and the Peer boards row.
-- `CLAUDE.md`: `in_review` added to "Status tracks the work".
-- Verified: title, `/api/health` marker and `Server` header unchanged; `validate` OK (10 tickets); `release.py identify` gives 1.1.0 with 14/14 product files matching and the skill settings-only.
-
-Summary: Project runs ticket system 1.1.0, driven by `config.json`, with the new `in_review` status; the board looks and answers as before. (2026-09-30)
-
-## Record ticket system 1.0.0 and name Ticket Master as the tool's maintainer (branch wb-03-ticket-system-1.0.0)
-
-### Project
-
-**Changed**
-- `tickets` skill (`.claude/skills/tickets/SKILL.md`): Settings rows "Ticket system version | 1.0.0" (tag `tickets-v1.0.0`) and "Tool maintainer | Ticket Master" with its source, `release.py identify` and `UPGRADING.md`. A new section "Problems with the ticket tool itself" (PM sends to Ticket Master, no local fix, updates are authorized work that keeps our config, skill and hook changes still reviewed). Ticket Master exemption added to the outgoing section and to incoming step 3. Two read-only review passes (WB-0006, WB-0008).
-- `.claude/docs/tickets.md` sect. 7 points at the new skill section.
-- `CLAUDE.md` Safety rails and the three agent briefs: the qualified-paths rule is scoped to Bash and PowerShell commands and tool calls (user, 2026-09-30). Checked-in code and docs are exempt.
-- `.claude/docs/tickets.md` sect. 4: ticket viewer ports live in 18000-19000, one per project (user rule, 2026-09-30; ours 18490, Helbreath 18480).
-- Checked the installed copy against 1.0.0: `release.py identify` (read only): 6 match, 10 unverified, 1 local change (the skill), matching Ticket Master's 1.0.0 notes for this copy. All 10 unverified files diffed against `release.py export 1.0.0`: adoption edits only, plus Helbreath's retired-range comment removed from `tickets.py` (a user rule). Findings recorded in WB-0008 for Ticket Master.
-- Global `write_guard` hook (outside this repo; WB-0007): per-rule `--enforce` added, and W2 (delete targets that are not literal absolute paths) now blocks. Everything else stays log-only. Two read-only review passes; self-test 429/0. Installed on the user's approval, with a backup at `~/.claude/backups/write_guard-pre-w2-enforce-20260930/`.
+**Fixed**
+- The busy-save reply of `save_archive` no longer depends on the status bar text.
 
 **Added**
-- WB-0009: the write_guard tokenizer is quadratic on long single-line commands, so past the 10 s hook timeout the call runs unchecked (backlog).
+- `save_archive` takes `recompress` (boolean, default false), and its reply reports `level` and `recompressed`; matches the tool table in `hba-workbench-mcp.md`.
+- A refused save returns `corruptEntries: [{path, error}]` as structured data beside `ok:false` (`ToolResult.ErrCorruptEntries`).
+- `get_state` archives report `baselineLevel`.
 
-Summary: Project records ticket system 1.0.0 in the reviewed `tickets` skill, documents Ticket Master as the tool's maintainer, scopes the qualified-paths rule, and records the viewer port range. It also closes WB-0007: the global write_guard now blocks non-literal delete targets. (2026-09-30)
+**Changed**
+- `IAutomationHost.SaveAsync(string? archivePath, bool recompress)` calls `SaveArchiveAsync(owner, recompress, interactive: false)`, so an MCP save never opens the corrupt-entries window.
+- `save_archive` and `set_setting compressionLevel` descriptions explain the copy-unchanged default, and the `compressionLevel` reply notes when the next save will recompress.
+- `hba-workbench-mcp.md` documents the new save replies, the refused-save recovery, `baselineLevel`, the unreadable-entry message, and that close and reload release file handles.
+
+### Test
+
+**Added**
+- Verification pass over MCP on a Debug copy (port 4010): 23 checks verified, 1 failed (WB-0023), and 3 unverified because the Tools menu and the corrupt-entries dialog cannot be driven over MCP.
+- Handles: an exclusive open fails while an archive is open and succeeds after `close_archive`, after reload then close, after `quit`, and after a save then close, with no `.tmp` left.
+- Memory, private bytes: 138.8 MB idle, 140.1 MB after opening the 5-file 451 MB minimaps set, 217.6 MB after selecting one 17.5 MB sheet.
+- Saves on the 22 MB `effects.hba`: plain 0.22 s against recompress 2.31 s; level 1 gives 26,650,391 bytes, level 9 gives 23,073,671 and level 19 gives 21,304,407.
+- Edits: pivot, frame rectangle, text, add, rename, delete, `replace_frame` and `replace_entry` all survive save and reload; reply hashes match disk.
+- Refused save on a damaged copy: `corruptEntries` names the entry, the file hash is unchanged, no window opens; delete then save recovers.
+- Findings filed: WB-0022 (handler exceptions return bare prose), WB-0023 (the 1 MiB golden spanned set cannot be saved), WB-0024 (stale viewer text after delete and reload), WB-0025 (frame tools mislabel an unreadable sheet).
+
+### Project
+
+**Added**
+- Tickets WB-0019 (the save's disk proof reads each file whole into memory), WB-0020 (a frame or metadata edit on an unreadable entry can exit the app) and WB-0021 (a pending split or compression change is not shown as unsaved), filed by `ui`.
+
+**Changed**
+- Built against hba-lib master d323be6 (`Hba.Core`: lazy open, `IDisposable` archive, copy-unchanged save, `CorruptEntriesException`); `dotnet build Workshop.sln -c Debug` gives 0 warnings, 0 errors.
+- Both changelogs are back to one living entry per branch (`changelog_format.md`); the entries stacked on branches wb-03 to wb-08 are in `git log`.
+
+Summary: UI and Automation adapt the Workbench to Hba.Core's lazy open and copy-unchanged save: handles are released, a recompress option is exposed in the menu and on `save_archive`, and a refused save lists its corrupt entries. (2026-09-30)

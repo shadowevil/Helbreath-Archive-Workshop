@@ -725,25 +725,35 @@ public partial class MainWindow : IAutomationHost
         return new ActionResult(false, $"nothing to delete at '{path}'.");
     });
 
-    public Task<SaveReport> SaveAsync(string? archivePath) => OnUiAsync<SaveReport>(async () =>
+    public Task<SaveReport> SaveAsync(string? archivePath, bool recompress) => OnUiAsync<SaveReport>(async () =>
     {
         var owner = OwnerFor(archivePath);
         if (owner is null)
         {
             return new SaveReport(false, "no archive open to save.", null);
         }
-        var outcome = await SaveArchiveAsync(owner);
+        // interactive:false - a save driven over MCP never opens a window; a refusal comes back as
+        // data on the owner (LastSaveFailure) instead.
+        var outcome = await SaveArchiveAsync(owner, recompress, interactive: false);
         if (outcome is null)
         {
-            // Failed or busy: CleanHash was not touched, so the archive still reports dirty.
-            return new SaveReport(false, $"save failed: {StatusText.Text}", null);
+            // Failed, refused or busy: CleanHash was not touched, so the archive still reports dirty.
+            // LastSaveFailure is set for a failed or refused save and left null by the busy return.
+            if (owner.LastSaveFailure is { } failure)
+            {
+                return new SaveReport(false, failure.Message, null, CorruptEntries: failure.CorruptEntries);
+            }
+            return new SaveReport(false, $"save failed: A save of {owner.BaseName} is already writing to disk.", null);
         }
         int n = outcome.Written.Count;
         int entries = owner.Archive.Count;
         return new SaveReport(true,
-            outcome.ProofNote ?? $"Saved {owner.BaseName} durably: {entries} entries in {n} file{(n == 1 ? "" : "s")} swapped into place.",
+            outcome.ProofNote ?? $"Saved {owner.BaseName} durably: {entries} entries in {n} file{(n == 1 ? "" : "s")} swapped into place"
+                + (owner.LastSaveRecompressed ? $", every entry recompressed at level {owner.LastSaveLevel}." : "."),
             outcome.Proof,
-            entries);
+            entries,
+            owner.LastSaveLevel,
+            owner.LastSaveRecompressed);
     });
 
     public Task<ActionResult> ExtractEntryAsync(string path, string destFile, string? format) => OnUi(() =>
@@ -817,7 +827,12 @@ public partial class MainWindow : IAutomationHost
             case "compressionlevel":
                 if (!int.TryParse(value, out int lvl) || lvl is < 1 or > 22) return new ActionResult(false, "compressionLevel expects 1-22.");
                 _settings.CompressionLevel = lvl; _settings.Save(); UpdateCompressionHeader();
-                return new ActionResult(true, $"compressionLevel = {lvl}.");
+                {
+                    bool pending = _open.Any(o => o.BaselineLevel != lvl);
+                    return new ActionResult(true, pending
+                        ? $"compressionLevel = {lvl}. The next save of an open archive stored at another level recompresses the whole archive."
+                        : $"compressionLevel = {lvl}.");
+                }
             case "extractimageformat":
                 string fmt = BitmapUtil.NormalizeImageFormat(value);
                 _settings.ExtractImageFormat = fmt; _settings.Save(); UpdateExtractFormatHeader();
@@ -840,7 +855,7 @@ public partial class MainWindow : IAutomationHost
         var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
 
         var archives = _open
-            .Select(o => new ArchiveInfo(o.Path, o.BaseName, IsDirty(o), o.Archive.Count, o.Archive.IsSpanned, o.Saving))
+            .Select(o => new ArchiveInfo(o.Path, o.BaseName, IsDirty(o), o.Archive.Count, o.Archive.IsSpanned, o.Saving, o.BaselineLevel))
             .ToList();
 
         EntryInfo? current = _currentEntry is null ? null : Describe(_currentEntry);
