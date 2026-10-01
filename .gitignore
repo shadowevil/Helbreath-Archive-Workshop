@@ -29,3 +29,5 @@ build/tickets/
 
 # Python bytecode (ticket tools, hooks).
 __pycache__/
+# Ticket CLI temp files (tickets.py writes temp-then-replace since 1.2.2).
+.claude/tickets/*.tmp

@@ -8,7 +8,7 @@ the user can see them. **Chat is still where a finding is reported; the ticket i
 `tickets` project skill (`.claude/skills/tickets/SKILL.md`) is the procedure for reading, filing, updating and
 closing; this doc holds the rules it follows. Where they differ, this doc wins.
 
-Ticket system version: **1.2.1** (Ticket Master's release, taken whole; WB-0012). Our section numbers predate the
+Ticket system version: **1.2.2** (Ticket Master's release, taken whole; WB-0016). Our section numbers predate the
 release template and are ours to keep: its sect. 5a is our sect. 6, its sect. 6 our sect. 7, its sect. 7 our
 sect. 8. The skill names the sections it relies on, and its Settings "Rules doc" row maps each name to our number.
 
@@ -60,7 +60,7 @@ every ticket diffs alike. They are tracked in git like any doc.
 | field | meaning |
 |---|---|
 | `id` | `WB-` + four or more digits; the file name |
-| `summary` | one line (max 200) saying what is wrong or wanted |
+| `summary` | one line (max 200) saying what is wrong or wanted; a line break is refused |
 | `body` | GitHub-flavoured markdown (tables, task lists, fenced code, links, images): the finding, the **measured facts**, the ask, and "done when". Cite code by function or `file:line (as of <date>)`. A peer board's ticket is cited here, by id and absolute JSON path (section 6) |
 | `tags` | names from `tags.json`; add a tag there first (with a colour readable on both themes). Names are lowercase |
 | `status` | `open` / `in_progress` / `in_review` / `blocked` / `done` / `wont_do`. The viewer shows `open` as a gray **TODO** and `in_review` as **In review**; the stored values stay as written. `in_review` counts as active |
@@ -102,10 +102,16 @@ python src/tools/tickets/tickets.py list --active --owner ui
 python src/tools/tickets/tickets.py list --tag mcp --severity high,medium --text pivot
 python src/tools/tickets/tickets.py show WB-0002
 python src/tools/tickets/tickets.py validate
+python src/tools/tickets/tickets.py import working/.claude-working/<role>/records.json --dry-run
 ```
 
+`import` creates many tickets from one JSON file, with their original dates. It is for migrating from another
+tracker (Ticket Master's `ADOPTING.md`, "Migrating from another tracker"), not for daily filing.
+
 - `new` takes the next free id; `--body-file -` reads the body from stdin. Defaults: `--status open`,
-  `--target next`.
+  `--target next`. It creates the file exclusively and never overwrites: if another writer takes the id
+  first, it moves to the next one, so **read the id from its `created <id>` line**, never predict it.
+- `set` writes a temp file and replaces the ticket in one step (`.claude/tickets/*.tmp`, gitignored).
 - Adding findings or results is `--append-body-file`, never a rewrite of what is there.
 - `set` changes only what is passed; `--tags` replaces the list, `--add-tag` / `--remove-tag` edit it,
   `--link-*` append. It refuses to write a ticket that would fail validation (unknown tag, dangling link,
