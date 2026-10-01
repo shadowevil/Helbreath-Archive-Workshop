@@ -1,3 +1,21 @@
+## Upgrade the ticket system to 1.2.2 (branch wb-08-ticket-system-1.2.2)
+
+### Project
+
+**Changed**
+- `src/tools/tickets/tickets.py` taken from Ticket Master's 1.2.2 (WB-0016); it is the only tool file whose content changed.
+  - `new` creates exclusively and moves to the next id on a race.
+  - `set` writes temp-then-replace.
+  - A line break in a summary or target is refused.
+  - New `import` mode, for migrations only.
+- Icons re-baked after the whole-folder copy; byte-identical.
+- `.gitignore`: `.claude/tickets/*.tmp`.
+- `.claude/docs/tickets.md`: the version line, the summary rule, `import`, and "read the id from `created <id>`".
+- `tickets` skill: the version row is set to 1.2.2. One read-only review: PASS WITH NOTES (info only).
+- Verified: `validate` OK (16 tickets); viewer marker and title unchanged; `release.py identify` gives 1.2.2 with 14/14 product files matching and the skill settings-only.
+
+Summary: Project runs ticket system 1.2.2, with a safer ticket writer; nothing visible changes. (2026-09-30)
+
 ## Land branches through PRs that the PM merges (branch wb-07-merge-via-prs)
 
 ### Project
