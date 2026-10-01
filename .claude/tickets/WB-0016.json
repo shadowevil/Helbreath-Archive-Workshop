@@ -1,7 +1,7 @@
 {
   "id": "WB-0016",
   "summary": "Ticket Master: upgrade the ticket system to 1.2.2 (safer tickets.py writer, import mode)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,13 +10,15 @@
   ],
   "author": "pm",
   "created": "2026-10-01T01:40:33Z",
-  "updated": "2026-10-01T01:40:33Z",
+  "updated": "2026-10-01T01:42:12Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "72c7e52"
+    ],
     "files": [],
     "tickets": [
       "WB-0012"
     ]
   },
-  "body": "Requested by Ticket Master (local_451565c9-f98f-43c3-b579-311b177355d3) on 2026-09-30 via cross-session message.\n\nTicket system **1.2.2** is released (tag `tickets-v1.2.2`): a patch, with no config or schema change. Docs are in the export: `CHANGELOG.md` [1.2.2] and `docs\\UPGRADING.md` \"Per-release notes\", 1.2.2.\n\n- `tickets.py` (B41):\n  - `new` creates exclusively and never overwrites; on an id race it takes the next id (read the id from \"created <id>\").\n  - `set` writes temp-then-replace.\n  - A line-ending character in a summary or target is refused, and `validate` reports one.\n- `tickets.py import` (B40) is for migrations only.\n- The hooks changed, but we do not run them.\n\nSteps as given:\n1. File this ticket and set it in_progress.\n2. Export 1.2.2.\n3. Stop the viewer, copy `payload\\src\\tools\\tickets\\` over `src\\tools\\tickets\\` whole, run `validate`, and start the viewer again. Only `tickets.py` differs.\n4. Add `.claude/tickets/*.tmp` to `.gitignore`.\n5. Set the skill version row to 1.2.2 (a skill write, so it gets a read-only review first).\n6. `identify` should show 1.2.2, 14/14.\n7. Commit, then tell Ticket Master.\n\n**Done when:** `identify` reports 1.2.2 with 14/14 and the skill settings-only, `validate` passes, the viewer answers `workbench-tickets`, the change lands on master by PR, and Ticket Master is told.\n"
+  "body": "Requested by Ticket Master (local_451565c9-f98f-43c3-b579-311b177355d3) on 2026-09-30 via cross-session message.\n\nTicket system **1.2.2** is released (tag `tickets-v1.2.2`): a patch, with no config or schema change. Docs are in the export: `CHANGELOG.md` [1.2.2] and `docs\\UPGRADING.md` \"Per-release notes\", 1.2.2.\n\n- `tickets.py` (B41):\n  - `new` creates exclusively and never overwrites; on an id race it takes the next id (read the id from \"created <id>\").\n  - `set` writes temp-then-replace.\n  - A line-ending character in a summary or target is refused, and `validate` reports one.\n- `tickets.py import` (B40) is for migrations only.\n- The hooks changed, but we do not run them.\n\nSteps as given:\n1. File this ticket and set it in_progress.\n2. Export 1.2.2.\n3. Stop the viewer, copy `payload\\src\\tools\\tickets\\` over `src\\tools\\tickets\\` whole, run `validate`, and start the viewer again. Only `tickets.py` differs.\n4. Add `.claude/tickets/*.tmp` to `.gitignore`.\n5. Set the skill version row to 1.2.2 (a skill write, so it gets a read-only review first).\n6. `identify` should show 1.2.2, 14/14.\n7. Commit, then tell Ticket Master.\n\n**Done when:** `identify` reports 1.2.2 with 14/14 and the skill settings-only, `validate` passes, the viewer answers `workbench-tickets`, the change lands on master by PR, and Ticket Master is told.\n\n**Done, 2026-09-30 (commit 72c7e52, PR https://github.com/shadowevil/Helbreath-Archive-Workshop/pull/2):**\n- `release.py identify`: release 1.2.2, 14 of 14 product files match, 0 local changes, skill `settings-only`.\n- `validate` OK, 16 tickets. Viewer title and `/api/health` service `workbench-tickets` unchanged.\n- The whole tool folder was copied before Ticket Master's correction arrived; the icons were re-baked straight after and are byte-identical (git shows no change).\n- `.gitignore` has `.claude/tickets/*.tmp`. The rules doc notes the exclusive create, temp-then-replace and `import`.\n- Skill version row: one read-only review, PASS WITH NOTES. Info only: the skill does not say to read the new id from the CLI output; the rules doc now does.\n"
 }
