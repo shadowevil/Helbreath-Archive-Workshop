@@ -263,14 +263,14 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "open_archive",
-            "Open a .hba archive from disk and add it to the workbench - this is how Claude opens files instead of the user. 'path' is an absolute path; 'keyPath' optionally points at a 32-byte keyfile for an encrypted archive.",
+            "Open a .hba archive from disk and add it to the workbench - this is how Claude opens files instead of the user. 'path' is an absolute path; Without 'keyPath' an encrypted archive is opened with the first key in this instance's key store (list_keys; in memory, empty at start) that fits it. 'keyPath' (a 32-byte keyfile) tries only that key, and it joins the store only if it opens the archive. Never prompts: an encrypted archive with no stored key, or with no fitting key, is refused ({ok:false,error}) and nothing is added to the workbench or the store.",
             new
             {
                 type = "object",
                 properties = new
                 {
                     path = new { type = "string", description = "Absolute path to the .hba file." },
-                    keyPath = new { type = "string", description = "Optional path to a 32-byte keyfile for an encrypted archive." },
+                    keyPath = new { type = "string", description = "Path to a 32-byte keyfile. Omit it for a plain archive, or to try the stored keys. With it only this key is tried: a wrong key is refused (ok:false), not opened, and a key that opens the archive is added to the key store." },
                 },
                 required = new[] { "path" },
             },
@@ -290,6 +290,81 @@ public sealed class IntegrationController : IDisposable
             {
                 string? path = Str(a, "path");
                 return path is null ? ToolResult.Err("'path' is required.") : AsResult(await _host.CloseArchiveAsync(path));
+            }));
+
+        // --- key store: in memory for this Workbench instance, starts empty, never persisted. The
+        // key bytes never appear in any result; the fingerprint stands in for them.
+        _registry.Register(new ToolDef(
+            "list_keys",
+            "List the keys in this Workbench instance's key store: id (k1, k2, ...), name, fingerprint (first 16 hex chars of SHA-256 of the key, upper case), source (the keyfile path it was loaded from, or null) and usedBy (paths of the open archives it opened). The store is in memory only and starts empty in every instance. Key bytes are never returned.",
+            EmptySchema,
+            IntegrationMode.Observe,
+            async _ => ToolResult.Json(new { keys = await _host.ListKeysAsync() })));
+
+        _registry.Register(new ToolDef(
+            "add_key",
+            "Add a 32-byte keyfile to the key store without opening anything. open_archive without 'keyPath' then tries every stored key. Adding a key that is already stored returns the existing entry (added:false). Fails with {ok:false,error} if the file cannot be read or is not 32 bytes. The name defaults to the keyfile's file name.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "Absolute path to a 32-byte keyfile." },
+                    name = new { type = "string", description = "Optional label for the key (default: the keyfile's file name)." },
+                },
+                required = new[] { "path" },
+            },
+            IntegrationMode.Observe,
+            async a =>
+            {
+                string? path = Str(a, "path");
+                if (path is null)
+                {
+                    return ToolResult.Err("'path' is required.");
+                }
+                var r = await _host.AddKeyAsync(path, Str(a, "name"));
+                return r.Ok
+                    ? ToolResult.Json(new { ok = true, added = r.Added, message = r.Message, key = r.Key })
+                    : ToolResult.Err(r.Message);
+            }));
+
+        _registry.Register(new ToolDef(
+            "rename_key",
+            "Rename a key in the key store (a label only; the key itself is unchanged). Fails if the id is unknown or the name is blank.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    id = new { type = "string", description = "Key id from list_keys, e.g. k1." },
+                    name = new { type = "string", description = "The new name (not blank)." },
+                },
+                required = new[] { "id", "name" },
+            },
+            IntegrationMode.Full,
+            async a =>
+            {
+                string? id = Str(a, "id");
+                string? name = Str(a, "name");
+                return id is null || name is null
+                    ? ToolResult.Err("'id' and 'name' are required.")
+                    : AsResult(await _host.RenameKeyAsync(id, name));
+            }));
+
+        _registry.Register(new ToolDef(
+            "remove_key",
+            "Remove a key from the key store. An open archive that the key opened keeps its own copy for saving, so removing a key never breaks an open archive; the key must be added again (add_key, or open_archive with keyPath) to open another archive with it.",
+            new
+            {
+                type = "object",
+                properties = new { id = new { type = "string", description = "Key id from list_keys, e.g. k1." } },
+                required = new[] { "id" },
+            },
+            IntegrationMode.Full,
+            async a =>
+            {
+                string? id = Str(a, "id");
+                return id is null ? ToolResult.Err("'id' is required.") : AsResult(await _host.RemoveKeyAsync(id));
             }));
 
         _registry.Register(new ToolDef(

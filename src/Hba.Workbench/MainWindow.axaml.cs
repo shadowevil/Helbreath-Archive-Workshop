@@ -27,7 +27,7 @@ public partial class MainWindow : Window
     // VSCode multi-root workspace.
     private readonly ObservableCollection<TreeNode> _roots = new();
     private readonly List<OpenArchive> _open = new();
-    private byte[] _key = System.Array.Empty<byte>();
+    private readonly KeyStore _keys = new();
     private readonly Settings _settings = Settings.Load();
 
     private bool IsDark => Application.Current?.ActualThemeVariant == ThemeVariant.Dark;
@@ -268,6 +268,12 @@ public partial class MainWindow : Window
                 {
                     opened.Add(f);
                 }
+                else if (_openFailure != OpenFailure.Other)
+                {
+                    // Not asked from inside this synchronous reply: the prompt follows it.
+                    string file = f;
+                    Avalonia.Threading.Dispatcher.UIThread.Post(async () => await OpenWithKeyPromptAsync(file));
+                }
             }
             if (opened.Count > 0)
             {
@@ -499,14 +505,20 @@ public partial class MainWindow : Window
         {
             if (!string.IsNullOrWhiteSpace(arg) && System.IO.File.Exists(arg))
             {
-                LoadArchive(System.IO.Path.GetFullPath(arg));
+                string full = System.IO.Path.GetFullPath(arg);
+                if (!LoadArchive(full) && _openFailure != OpenFailure.Other)
+                {
+                    _pendingKeyPrompts.Add(full); // asked once the window is up: a dialog needs a shown owner
+                }
                 _activateOnOpen = true;
             }
         }
     }
 
+    private readonly List<string> _pendingKeyPrompts = new();
+
     // When launched to open a file, bring the window to the foreground so it isn't buried.
-    private void OnWindowOpened(object? sender, System.EventArgs e)
+    private async void OnWindowOpened(object? sender, System.EventArgs e)
     {
         if (!_activateOnOpen)
         {
@@ -520,6 +532,13 @@ public partial class MainWindow : Window
         Activate();
         Topmost = true;
         Avalonia.Threading.Dispatcher.UIThread.Post(() => Topmost = false, Avalonia.Threading.DispatcherPriority.Background);
+
+        var pending = _pendingKeyPrompts.ToList();
+        _pendingKeyPrompts.Clear();
+        foreach (var p in pending)
+        {
+            await OpenWithKeyPromptAsync(p);
+        }
     }
 
     private async void OnOpenClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -536,40 +555,223 @@ public partial class MainWindow : Window
         });
         if (files.Count > 0)
         {
-            LoadArchive(files[0].Path.LocalPath);
+            await OpenWithKeyPromptAsync(files[0].Path.LocalPath);
         }
     }
 
-    private async void OnKeyClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    // The interactive open: LoadArchive (which tries every stored key), and only while that fails for
+    // want of a (right) key, ask for a keyfile and try it, until the archive opens or the user cancels.
+    // Only user-initiated opens come here; LoadArchive itself (and so every MCP open) never prompts.
+    // A picked key joins the key store only once it opens the archive, so a failed one leaves nothing behind.
+    private async System.Threading.Tasks.Task<bool> OpenWithKeyPromptAsync(string path)
     {
-        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        string name = System.IO.Path.GetFileName(path);
+        bool ok = LoadArchive(path);
+        while (!ok)
         {
-            Title = "Open 32-byte keyfile",
-            AllowMultiple = false,
-        });
-        if (files.Count == 0)
+            if (_openFailure == OpenFailure.Other)
+            {
+                return false;
+            }
+            string message = _openFailure == OpenFailure.NeedsKey
+                ? $"{name} is encrypted. Choose its 32-byte keyfile."
+                : $"That key does not open {name}. Choose its 32-byte keyfile.";
+            var picked = await KeyPromptDialog.Ask(this, "Encrypted archive", message);
+            if (picked is null)
+            {
+                StatusText.Text = $"Open cancelled: {name} was not opened.";
+                return false;
+            }
+            ok = LoadArchive(path, picked.Bytes, picked.Path);
+        }
+        return true;
+    }
+
+    private KeysWindow? _keysWindow;
+
+    // Tools > Keys...: the keys loaded in this instance (one window, brought forward if already open).
+    private void OnKeysClick(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
+    {
+        if (_keysWindow is not null)
         {
+            _keysWindow.Activate();
             return;
         }
-        var bytes = await System.IO.File.ReadAllBytesAsync(files[0].Path.LocalPath);
-        if (bytes.Length != Format.AeadKeySize)
+        _keysWindow = new KeysWindow(_keys, () => _open);
+        _keysWindow.Closed += (_, _) => _keysWindow = null;
+        _keysWindow.Show(this);
+    }
+
+    // Why the last LoadArchive failed, for the interactive open paths that answer a key problem with
+    // a keyfile prompt. LoadArchive itself never shows UI; it sets this and leaves the text in StatusText.
+    private enum OpenFailure { Other, NeedsKey, WrongKey }
+    private OpenFailure _openFailure;
+
+    // Reads the file's header (not the archive) and reports whether it names an encryption algorithm,
+    // the same test Archive.Open applies. Lets "encrypted, no key" be told apart without the library's
+    // exception text. An unreadable or non-archive file returns false: the open reports its own error.
+    private static bool HeaderSaysEncrypted(string path)
+    {
+        try
         {
-            StatusText.Text = $"Keyfile must be {Format.AeadKeySize} bytes (got {bytes.Length}).";
-            return;
+            using var fs = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read,
+                System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete);
+            var head = new byte[Format.HeaderSize];
+            fs.ReadExactly(head);
+            for (int i = 0; i < Format.Magic.Length; i++)
+            {
+                if (head[i] != Format.Magic[i])
+                {
+                    return false;
+                }
+            }
+            // magic(4) version(2) flags(2) uuid(16), then the encryption algorithm as a little-endian u32
+            return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(24)) != (uint)EncryptionAlgo.None;
         }
-        _key = bytes;
-        StatusText.Text = "Key loaded (used for the next Open).";
+        catch (System.Exception)
+        {
+            return false;
+        }
+    }
+
+    private static bool IsAuthFailure(System.Exception ex)
+    {
+        for (var e = ex; e is not null; e = e.InnerException!)
+        {
+            if (e is System.IO.InvalidDataException && e.Message.Contains("decrypt/authentication failed"))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Interim wrong-key check (hba-lib has no key-check tag yet, upstream HBA-0054): Archive.Open
+    // accepts any 32-byte key, and a wrong one only fails when an entry is read. Reads the smallest
+    // few encrypted entries; returns how many were probed when ALL of them failed authentication
+    // (a wrong key), else 0. One failing entry among readable ones is a damaged entry, not a wrong key.
+    private static int ProbeKey(Archive archive)
+    {
+        var probes = archive.EntriesUnsorted()
+            .Where(e => (e.OnDiskFlags & Format.EntryFlagEncrypted) != 0 && !e.IsMaterialized)
+            .OrderBy(e => e.StoredSize)
+            .Take(3)
+            .ToList();
+        if (probes.Count == 0)
+        {
+            return 0;
+        }
+        int failed = 0;
+        foreach (var e in probes)
+        {
+            try
+            {
+                _ = e.Raw;
+                e.Unload(); // residency stays as it was
+            }
+            catch (System.Exception ex)
+            {
+                if (IsAuthFailure(ex))
+                {
+                    failed++;
+                }
+            }
+        }
+        return failed == probes.Count ? probes.Count : 0;
     }
 
     // Opens an archive and ADDS it to the tree as a new root (refreshing it if already open).
-    // Returns true on success; on failure the reason is left in StatusText.
-    private bool LoadArchive(string path)
+    // Returns true on success; on failure the reason is left in StatusText (and _openFailure says
+    // whether it was a missing or wrong key). Never shows UI.
+    //   onlyKey == null (or empty): an unencrypted archive just opens; an encrypted one is tried
+    //     against every key in the store, most recently used first, and the first that passes the key
+    //     check opens it. An empty store is "needs a key"; no key fitting is "wrong key".
+    //   onlyKey given: only that key is tried. When it opens an encrypted archive and `remember` is
+    //     set it joins the store (keySource = the keyfile path, if any); a failed key is never added.
+    //     `remember: false` (a reload) adds nothing, though KeyId is still set if the key is stored.
+    // The key that opened it is recorded on the OpenArchive (Key for saves, KeyId for the store entry).
+    private bool LoadArchive(string path, byte[]? onlyKey = null, string? keySource = null, bool remember = true)
     {
         Archive? archive = null;
+        string name = System.IO.Path.GetFileName(path);
+        _openFailure = OpenFailure.Other;
         try
         {
-            archive = Archive.Open(path, _key);
-            var owner = new OpenArchive(path, archive, _key)
+            if (onlyKey is { Length: 0 })
+            {
+                onlyKey = null; // an unencrypted archive's own key is empty: no key supplied
+            }
+            if (onlyKey is not null && onlyKey.Length != Format.AeadKeySize)
+            {
+                StatusText.Text = $"keyfile must be {Format.AeadKeySize} bytes (got {onlyKey.Length}).";
+                return false;
+            }
+
+            // The keys to try. An unencrypted archive needs none (its one attempt passes an empty key).
+            var candidates = new List<(byte[] Bytes, StoredKey? Stored)>();
+            if (onlyKey is not null)
+            {
+                candidates.Add((onlyKey, _keys.FindByBytes(onlyKey)));
+            }
+            else if (HeaderSaysEncrypted(path))
+            {
+                foreach (var k in _keys.ByRecentUse())
+                {
+                    candidates.Add((k.Bytes, k));
+                }
+                if (candidates.Count == 0)
+                {
+                    _openFailure = OpenFailure.NeedsKey;
+                    StatusText.Text = $"{name} is encrypted: a 32-byte keyfile is required to open it.";
+                    return false;
+                }
+            }
+            else
+            {
+                candidates.Add((System.Array.Empty<byte>(), null));
+            }
+
+            byte[] usedKey = System.Array.Empty<byte>();
+            StoredKey? usedStored = null;
+            string wrongKeyText = $"Wrong key for {name}: its dictionary failed to decrypt.";
+            foreach (var (bytes, stored) in candidates)
+            {
+                Archive candidate;
+                try
+                {
+                    candidate = Archive.Open(path, bytes);
+                }
+                catch (System.IO.InvalidDataException ex) when (IsAuthFailure(ex))
+                {
+                    // Only an encrypted dictionary is read (and so can fail) inside Open itself.
+                    wrongKeyText = $"Wrong key for {name}: its dictionary failed to decrypt.";
+                    continue;
+                }
+                if (candidate.Encryption != EncryptionAlgo.None && ProbeKey(candidate) is var probed and > 0)
+                {
+                    candidate.Dispose(); // opened but refused: do not leave its files held
+                    wrongKeyText = $"Wrong key for {name}: its {probed} smallest encrypted entries all failed to decrypt.";
+                    continue;
+                }
+                archive = candidate;
+                usedKey = bytes;
+                usedStored = stored;
+                break;
+            }
+            if (archive is null)
+            {
+                _openFailure = OpenFailure.WrongKey;
+                StatusText.Text = wrongKeyText;
+                return false;
+            }
+            // An unencrypted archive keeps an empty key and no store id, whatever key was offered.
+            bool encrypted = archive.Encryption != EncryptionAlgo.None;
+            if (!encrypted)
+            {
+                usedKey = System.Array.Empty<byte>();
+                usedStored = null;
+            }
+            var owner = new OpenArchive(path, archive, usedKey)
             {
                 BaseName = System.IO.Path.GetFileName(path),
                 CleanHash = ComputeStateHash(archive),
@@ -581,7 +783,7 @@ public partial class MainWindow : Window
             };
             var root = new TreeNode
             {
-                Name = owner.BaseName,
+                Name = RootLabel(owner, dirty: false),
                 FullPath = path,
                 Icon = _hbaIcon,
                 IsArchiveRoot = true,
@@ -610,6 +812,20 @@ public partial class MainWindow : Window
             {
                 _open.Add(owner);
                 _roots.Add(root);
+            }
+            if (encrypted)
+            {
+                // The key opened it, so it is worth keeping: join the store (unless this is a reload),
+                // and record which store entry it was.
+                if (usedStored is null && onlyKey is not null && remember)
+                {
+                    usedStored = _keys.Add(usedKey, null, keySource).Key;
+                }
+                if (usedStored is not null)
+                {
+                    _keys.MarkUsed(usedStored);
+                    owner.KeyId = usedStored.Id;
+                }
             }
             UpdateStatus();
             return true;
@@ -1039,7 +1255,14 @@ public partial class MainWindow : Window
         !ComputeStateHash(owner.Archive).AsSpan().SequenceEqual(owner.CleanHash);
 
     private void UpdateDirty(OpenArchive owner) =>
-        owner.Root.Name = IsDirty(owner) ? owner.BaseName + "  *" : owner.BaseName;
+        owner.Root.Name = RootLabel(owner, IsDirty(owner));
+
+    // The archive-root row's text: the file name, "[encrypted]" for an encrypted archive, then the
+    // unsaved-changes star.
+    private static string RootLabel(OpenArchive owner, bool dirty) =>
+        owner.BaseName
+        + (owner.Archive.Encryption != EncryptionAlgo.None ? "  [encrypted]" : "")
+        + (dirty ? "  *" : "");
 
     // A structural edit (add / remove / rename) mutates in memory and refreshes the tree
     // INSTANTLY, marking the archive dirty. The (slow, level-19) save happens only when the
@@ -1331,6 +1554,7 @@ public partial class MainWindow : Window
 
     private void UpdateStatus()
     {
+        _keysWindow?.Refresh(); // "used by" follows the open archives
         if (_open.Count == 0)
         {
             TitleArchive.Text = "";
@@ -1348,9 +1572,15 @@ public partial class MainWindow : Window
                 stored += (long)e.StoredSize;
             }
         }
-        TitleArchive.Text = _open.Count == 1 ? System.IO.Path.GetFileName(_open[0].Path) : $"{_open.Count} archives";
-        StatusText.Text = $"{_open.Count} archive{(_open.Count == 1 ? "" : "s")}, {entries} entries";
-        StatusRight.Text = $"{raw:N0} raw  /  {stored:N0} stored";
+        int encrypted = _open.Count(o => o.Archive.Encryption != EncryptionAlgo.None);
+        TitleArchive.Text = (_open.Count == 1 ? System.IO.Path.GetFileName(_open[0].Path) : $"{_open.Count} archives")
+            + (encrypted == 0 ? "" : _open.Count == 1 ? "  [encrypted]" : $"  [{encrypted} encrypted]");
+        StatusText.Text = $"{_open.Count} archive{(_open.Count == 1 ? "" : "s")}, {entries} entries"
+            + (encrypted == 0 ? "" : _open.Count == 1 ? ", encrypted" : $", {encrypted} encrypted");
+        // StatusText is overwritten by every action's message; the right-hand text and the title are
+        // only set here, so they keep showing that an open archive is encrypted.
+        StatusRight.Text = (encrypted == 0 ? "" : _open.Count == 1 ? "encrypted  |  " : $"{encrypted} encrypted  |  ")
+            + $"{raw:N0} raw  /  {stored:N0} stored";
     }
 
     private async void OnCloseAll(object? sender, Avalonia.Interactivity.RoutedEventArgs e)

@@ -1,58 +1,44 @@
-## Faster saves that copy unchanged entries, a recompress action, and damaged entries listed when a save is refused
+## Encrypted archives ask for their key, refuse a wrong one, and keep loaded keys in a per-window key store
 
 ### UI
 
 **Fixed**
-- An archive's file handles are released on close, reload, Close All and exit through `ReleaseArchive` (`MainWindow.axaml.cs`), now that Hba.Core's lazy `Archive` holds its files open and is `IDisposable` (WB-0014); a save in flight keeps them until it finishes.
-- File > Close All now goes through `RemoveArchive` for each archive instead of clearing `_open`, so the active pointer, the on-screen entry and the undo stacks are detached.
-- `ShowEntry` shows `Could not read <path>: <reason>` for an entry whose payload cannot be read instead of throwing.
-- `ExtractFolder` and `ExtractEntry` report a read failure or a closed archive instead of throwing.
-- `LoadArchive` disposes an archive that opened but failed before it was added.
+- A wrong 32-byte key no longer opens an encrypted archive whose every entry then fails to read: `LoadArchive` probes the 3 smallest encrypted entries (`OnDiskFlags & Format.EntryFlagEncrypted`) and refuses with `Wrong key for {name}: its {n} smallest encrypted entries all failed to decrypt.` only when all fail, so one damaged entry still opens (WB-0028).
 
 **Added**
-- `SaveArchiveAsync(OpenArchive owner, bool recompress = false, bool interactive = true)`, with `OpenArchive.BaselineLevel`, `LastSaveLevel`, `LastSaveRecompressed` and `LastSaveFailure`, and the records `CorruptEntry` and `SaveFailure` in `OpenArchive.cs` (the contract `MainWindow.Automation.cs` calls).
-- "Recompress archive" in the Tools menu (`RecompressItem`) and on the archive root's context menu, which saves with `recompress: true` even when the archive is clean (WB-0018).
-- `CorruptEntriesDialog` (non-modal, `CorruptEntriesList`, `GoToEntryButton`) and `RevealEntry` for a save refused with `Hba.Core.CorruptEntriesException` (WB-0017).
+- `KeyStore` / `StoredKey` (`KeyStore.cs`): an in-memory, per-instance key store with ids `k1`, `k2`, ... (never reused), names, a 16-hex SHA-256 fingerprint, source path and most-recent-use order; nothing about keys is written to disk (WB-0029).
+- `LoadArchive(string path, byte[]? onlyKey = null, string? keySource = null, bool remember = true)` tries the stored keys most recent first, or only `onlyKey`, which joins the store only once it opens the archive; `OpenArchive.KeyId` records the store id that opened it.
+- `KeyPromptDialog` asks for a keyfile when no stored key fits (`OpenWithKeyPromptAsync`), on File > Open, a command-line launch and a forwarded hand-off, and re-asks on a wrong key; Cancel opens nothing.
+- `KeysWindow` (menu "Keys...", replacing "Load Key..."): lists name, fingerprint, source and used-by, with Add keyfile, Rename and Remove; removing a key in use leaves the archive its own copy for saving.
+- An encrypted archive with no key is detected from its header (`HeaderSaysEncrypted`) and refused with `{name} is encrypted: a 32-byte keyfile is required to open it.`
+- Encrypted archives are marked `[encrypted]` on the tree root, in `TitleArchive` and in `StatusRight`.
 
-**Changed**
-- A save passes `recompress` to `Archive.SaveSplit` and recompresses the whole archive when the Compression level differs from the level the archive was opened or last saved with; otherwise unchanged entries are copied (WB-0018).
-- The Compression menu, its tooltip and the save status line say what the level applies to and when a save recompresses.
-- The post-save `UnloadAll()` stays, with its comment corrected: it returns entries edited before the save to disk-backed.
-- `SaveText` refreshes `ContentHash`.
+**Removed**
+- The single staged key `MainWindow._key` and `OnKeyClick`.
 
 ### Automation
 
-**Fixed**
-- The busy-save reply of `save_archive` no longer depends on the status bar text.
-
 **Added**
-- `save_archive` takes `recompress` (boolean, default false), and its reply reports `level` and `recompressed`; matches the tool table in `hba-workbench-mcp.md`.
-- A refused save returns `corruptEntries: [{path, error}]` as structured data beside `ok:false` (`ToolResult.ErrCorruptEntries`).
-- `get_state` archives report `baselineLevel`.
+- `list_keys` and `add_key` (Observe), `rename_key` and `remove_key` (Full), with `KeyInfo(Id, Name, Fingerprint, Source, UsedBy)` and `KeyResult`, over `IAutomationHost.ListKeysAsync`, `AddKeyAsync`, `RenameKeyAsync` and `RemoveKeyAsync`; key bytes never cross MCP.
+- `get_state` `archives[]` reports `encrypted` and `keyId` (`ArchiveInfo.Encrypted`, `ArchiveInfo.KeyId`).
 
 **Changed**
-- `IAutomationHost.SaveAsync(string? archivePath, bool recompress)` calls `SaveArchiveAsync(owner, recompress, interactive: false)`, so an MCP save never opens the corrupt-entries window.
-- `save_archive` and `set_setting compressionLevel` descriptions explain the copy-unchanged default, and the `compressionLevel` reply notes when the next save will recompress.
-- `hba-workbench-mcp.md` documents the new save replies, the refused-save recovery, `baselineLevel`, the unreadable-entry message, and that close and reload release file handles.
+- `open_archive` without `keyPath` tries the stored keys; with `keyPath` only that key is tried and it joins the store only if it opens the archive; it never prompts, and a missing or wrong key is `ok:false` with ui's `LoadArchive` texts.
+- `reload_archive` reopens with the archive's own key (`LoadArchive(owner.Path, owner.Key, null, remember: false)`) and adds nothing to the store.
+- `hba-workbench-mcp.md` documents the key store, the four tools, `encrypted`, `keyId` and the two refusal texts.
 
 ### Test
 
 **Added**
-- Verification pass over MCP on a Debug copy (port 4010): 23 checks verified, 1 failed (WB-0023), and 3 unverified because the Tools menu and the corrupt-entries dialog cannot be driven over MCP.
-- Handles: an exclusive open fails while an archive is open and succeeds after `close_archive`, after reload then close, after `quit`, and after a save then close, with no `.tmp` left.
-- Memory, private bytes: 138.8 MB idle, 140.1 MB after opening the 5-file 451 MB minimaps set, 217.6 MB after selecting one 17.5 MB sheet.
-- Saves on the 22 MB `effects.hba`: plain 0.22 s against recompress 2.31 s; level 1 gives 26,650,391 bytes, level 9 gives 23,073,671 and level 19 gives 21,304,407.
-- Edits: pivot, frame rectangle, text, add, rename, delete, `replace_frame` and `replace_entry` all survive save and reload; reply hashes match disk.
-- Refused save on a damaged copy: `corruptEntries` names the entry, the file hash is unchanged, no window opens; delete then save recovers.
-- Findings filed: WB-0022 (handler exceptions return bare prose), WB-0023 (the 1 MiB golden spanned set cannot be saved), WB-0024 (stale viewer text after delete and reload), WB-0025 (frame tools mislabel an unreadable sheet).
+- WB-0027/WB-0028 pass over MCP on a Debug copy (port 4010): no key, wrong key, right key, no wrong key left behind, a one-entry-damaged copy opening with the viewer reporting `Could not read ...` while the app stays up, and reload; 6 of 6 verified.
+- WB-0029 pass: 14 of 15 checks verified, covering store add, duplicate, rename, remove, open from the store without a prompt, wrong-key-only store refused, reload not re-adding a removed key, Observe-mode gating, an empty store after restart, no key bytes in 48 responses or in the app folder, and the title/status markers; the Keys window is unverified because MCP cannot open it.
 
 ### Project
 
+**Fixed**
+- Republished `src/Hba.Workbench/bin/publish` from master: the user's copy dated 2026-08-01 lacked the 2026-09-30 `ShowEntry` read-failure catch and crashed on an unreadable encrypted entry (WB-0027).
+
 **Added**
-- Tickets WB-0019 (the save's disk proof reads each file whole into memory), WB-0020 (a frame or metadata edit on an unreadable entry can exit the app) and WB-0021 (a pending split or compression change is not shown as unsaved), filed by `ui`.
+- Upstream asks filed by hba-lib: HBA-0054 (a key-check tag and a distinct wrong-key exception) and HBA-0055 (a header peek for encryption); the probe and header read here are interim until they land.
 
-**Changed**
-- Built against hba-lib master d323be6 (`Hba.Core`: lazy open, `IDisposable` archive, copy-unchanged save, `CorruptEntriesException`); `dotnet build Workshop.sln -c Debug` gives 0 warnings, 0 errors.
-- Both changelogs are back to one living entry per branch (`changelog_format.md`); the entries stacked on branches wb-03 to wb-08 are in `git log`.
-
-Summary: UI and Automation adapt the Workbench to Hba.Core's lazy open and copy-unchanged save: handles are released, a recompress option is exposed in the menu and on `save_archive`, and a refused save lists its corrupt entries. (2026-09-30)
+Summary: UI adds the key store, key prompt, wrong-key check and encrypted markers; Automation adds the key tools and `encrypted`/`keyId` to `get_state`; Test verified both over MCP. (2026-10-14)

@@ -76,8 +76,8 @@ settings pane (that pane is for remote/OAuth connectors); project MCP servers su
 | Mode | What's available |
 |------|------------------|
 | **Off** | Server stopped. |
-| **Observe** | Read + navigate + screenshots (18 tools). No content changes, no disk writes. |
-| **Full** | Everything, incl. edit/save/delete/extract (44 tools). |
+| **Observe** | Read + navigate + screenshots (20 tools). No content changes, no disk writes. |
+| **Full** | Everything, incl. edit/save/delete/extract (46 tools). |
 
 Mutation tools are **hidden and refused** in Observe (`tools/list` shows only what the current mode
 allows; calling a higher-mode tool returns a JSON-RPC error). Check the mode with `ping` or
@@ -97,12 +97,14 @@ returns image blocks unless you pass `destFile`.
 | Tool | Args | Purpose |
 |------|------|---------|
 | `ping` | — | Health + version + current mode. |
-| `get_state` | — | **Primary "eyes":** open archives (path, dirty, count, `saving`, `baselineLevel`), active archive, current entry, selected frame, open windows, settings. `archives[].baselineLevel` is the compression level that archive is assumed stored at (the setting when it was opened/reloaded, then each successful save's level): when it differs from `settings.compressionLevel`, the next save recompresses the whole archive. |
+| `get_state` | — | **Primary "eyes":** open archives (path, dirty, count, `saving`, `baselineLevel`, `encrypted`, `keyId`), active archive, current entry, selected frame, open windows, settings. `archives[].baselineLevel` is the compression level that archive is assumed stored at (the setting when it was opened/reloaded, then each successful save's level): when it differs from `settings.compressionLevel`, the next save recompresses the whole archive. `archives[].encrypted` is `true` when the archive is encrypted (it is open, so the key passed the open check). `archives[].keyId` is the key-store id (`list_keys`) of the key that opened it; absent for a plain archive or once that key has been removed. |
 | `list_entries` | `archive?`, `includeFrames?` | All entries: path, type, sizes, flags, dimensions (no decode). `includeFrames:true` also returns every sheet's **full frame table** — audits a whole archive's pivots in one call instead of a `get_frames` per sheet. |
 | `get_entry` | `path`, `includeText?` | One entry's details; text for data/json; frame table for sheets. |
 | `get_frames` | `path?` | Frame table `[{index,x,y,w,h,pivotX,pivotY}]` (defaults to current sheet). A bad path returns `{ok:false,error}` + `isError`, never a bare null. |
 | `screenshot` | `target?`, `destFile?` | PNG of `main` (default) / `animation` / `all` / a window-title substring. `destFile` **writes to disk** and returns `{ok,files:[{path,width,height}]}` instead of inline base64 — it is a disk write, so it needs **Full** mode and the path must end in `.png`. |
-| `open_archive` | `path`, `keyPath?` | Open a `.hba` from disk (this is how you open files). |
+| `open_archive` | `path`, `keyPath?` | Open a `.hba` from disk (this is how you open files). Without `keyPath` an encrypted archive is tried against the instance's stored keys (`list_keys`); with `keyPath` (a 32-byte keyfile) only that key is tried, and it joins the store only if it opens the archive. It never prompts, and a refused open adds nothing to the workspace or the store. See the encrypted-archives gotcha below. |
+| `list_keys` | — | The instance key store: `{keys:[{id,name,fingerprint,source,usedBy:[archive paths]}]}`. In memory only, starts empty in every instance. Key bytes are never returned. |
+| `add_key` | `path`, `name?` | Add a 32-byte keyfile to the store without opening anything. Returns `{ok:true,added,message,key:{...}}`; `added:false` and the existing entry if those key bytes were already stored. Fails (`ok:false`) if the file is unreadable or not 32 bytes. |
 | `close_archive` | `path` | Close by full path or base name (refuses if unsaved). Releases the archive's file handles, so the file can be renamed or deleted from outside afterwards. |
 | `reload_archive` | `archive?`, `force?` | Re-open from disk, replacing the in-memory copy — the direct save-verification read (validates the trailer at open, and each entry's content hash as it decodes). Refuses if dirty unless `force` (Full only). The replaced copy's file handles are released, and `baselineLevel` is reset to the current `compressionLevel` setting. |
 | `quit` | `force?` | Graceful app exit — the ONLY sanctioned way to close the app (never taskkill). Refuses while a save is writing; refuses on unsaved changes unless `force` (Full only). Window closes ~0.4 s after the reply. |
@@ -118,6 +120,8 @@ returns image blocks unless you pass `destFile`.
 ### Full — mutate content (marks the archive dirty; save is explicit)
 | Tool | Args | Purpose |
 |------|------|---------|
+| `rename_key` | `id`, `name` | Rename a key-store entry (a label only). `ok:false` for an unknown id or a blank name. |
+| `remove_key` | `id` | Remove a key from the store. An open archive it opened keeps its own copy for saving (the message names such archives); `ok:false` for an unknown id. |
 | `add_frame` | `x`,`y`,`w`,`h`,`pivotX?`,`pivotY?` | Add a frame to the current sheet. |
 | `update_frame` | `index`,`x?`,`y?`,`w?`,`h?`,`pivotX?`,`pivotY?` | Change fields of a frame (omitted = unchanged). |
 | `remove_frame` | `index` | Remove a frame. |
@@ -198,6 +202,24 @@ returns image blocks unless you pass `destFile`.
   recompress anyway, compare `get_state` `archives[].baselineLevel` with `settings.compressionLevel`.
   `baselineLevel` is set to the current setting when an archive is opened or reloaded, and to the used
   level after each successful save. A level change by itself does not touch the file until a save.
+- **Encrypted archives and the key store.** Each Workbench instance has an in-memory **key store**
+  (`list_keys`, `add_key`, `rename_key`, `remove_key`; the UI's Keys window is the same store). It starts
+  empty, is never written to disk, and is gone when the instance quits. Key bytes never appear in any
+  result: a key is identified by `id` (`k1`, `k2`, ..., never reused) and `fingerprint`.
+  - `open_archive` **without** `keyPath` tries every stored key (most recently used first); the first
+    that fits opens the archive. `open_archive` **with** `keyPath` tries only that key, and it joins the
+    store only if it opens the archive. A key that fits nothing is never stored. Adding bytes already
+    stored returns the existing entry.
+  - `open_archive` never prompts (the keyfile dialog is UI-only). Two refusals, both
+    `{"ok":false,"error":"..."}` with `isError`, and in both nothing is added to the workspace or the
+    store (check `get_state` `archives[].encrypted` / `keyId` for what did open):
+    - no key fits and the store is empty (or no `keyPath` given): `<name> is encrypted: a 32-byte keyfile is required to open it.`
+    - the tried key(s) do not fit: `Wrong key for <name>: its <n> smallest encrypted entries all failed to decrypt.`
+  - The wrong-key verdict is an interim check (the library has no key-check tag yet): the open reads the
+    few smallest encrypted entries and refuses only if **all** of them fail. An archive with one damaged
+    entry among readable ones still opens normally.
+  - `remove_key` never breaks an open archive: it keeps its own copy of the key for saving and
+    `reload_archive`. `reload_archive` uses that copy and does not add to the store.
 - **JSON path escaping.** Tool args are JSON — pass paths with **forward slashes** (`C:/dir/x.hba`) or
   escaped backslashes. Archive-targeting tools also accept the **base name** (e.g. `"x.hba"`), which
   sidesteps path escaping entirely.

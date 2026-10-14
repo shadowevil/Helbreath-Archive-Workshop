@@ -21,9 +21,23 @@ public sealed record AppState(
 // BaselineLevel is the compression level the archive is assumed stored at (the setting when it was
 // opened / reloaded, then the level of each successful save). A save at a different
 // settings.compressionLevel recompresses the whole archive, so an agent compares the two to know
-// whether the next save will be a full recompress.
+// whether the next save will be a full recompress. Encrypted is true when the archive's
+// encryption algorithm is anything but None (the archive is open, so the key already passed the
+// open check). KeyId is the id of the key-store entry (list_keys) that opened it; null for a plain
+// archive, or when the key has since been removed from the store.
 public sealed record ArchiveInfo(
-    string Path, string BaseName, bool Dirty, int EntryCount, bool Spanned, bool Saving, int BaselineLevel = 0);
+    string Path, string BaseName, bool Dirty, int EntryCount, bool Spanned, bool Saving, int BaselineLevel = 0,
+    bool Encrypted = false, string? KeyId = null);
+
+// One key in this instance's in-memory key store. The key bytes are never part of any DTO: the
+// Fingerprint (first 16 hex chars of SHA-256, upper case) stands in for them. UsedBy lists the paths
+// of the open archives whose KeyId is this key.
+public sealed record KeyInfo(
+    string Id, string Name, string Fingerprint, string? Source, IReadOnlyList<string> UsedBy);
+
+// Result of add_key: Added is false when the same key bytes were already stored (Key is then the
+// existing entry).
+public sealed record KeyResult(bool Ok, string Message, bool Added = false, KeyInfo? Key = null);
 
 // Frames is populated only when the caller asks for it (list_entries includeFrames:true); the
 // null-ignoring serializer keeps it off the wire otherwise, so existing callers see no change.
