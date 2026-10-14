@@ -84,24 +84,97 @@ public partial class MainWindow : IAutomationHost
         try { full = System.IO.Path.GetFullPath(path); }
         catch (Exception ex) { return new ActionResult(false, $"bad path: {ex.Message}"); }
 
+        // With a keyPath only that key is tried, and it joins the instance key store only if it opens
+        // the archive. Without one, LoadArchive tries the stored keys. Nothing is added on failure.
+        bool loaded;
         if (!string.IsNullOrEmpty(keyPath))
         {
-            byte[] key;
-            try { key = System.IO.File.ReadAllBytes(keyPath); }
-            catch (Exception ex) { return new ActionResult(false, $"could not read key file: {ex.Message}"); }
-            if (key.Length != Format.AeadKeySize)
+            var (key, err) = ReadKeyFile(keyPath);
+            if (key is null)
             {
-                return new ActionResult(false, $"keyfile must be {Format.AeadKeySize} bytes (got {key.Length}).");
+                return new ActionResult(false, err!);
             }
-            _key = key;
+            loaded = LoadArchive(full, key, keyPath);
+        }
+        else
+        {
+            loaded = LoadArchive(full);
         }
 
-        if (!LoadArchive(full))
+        if (!loaded)
         {
             return new ActionResult(false, StatusText.Text ?? "could not open archive.");
         }
         var owner = _open.FirstOrDefault(o => string.Equals(o.Path, full, StringComparison.OrdinalIgnoreCase));
         return new ActionResult(true, $"Opened {System.IO.Path.GetFileName(full)} ({owner?.Archive.Count ?? 0} entries).");
+    });
+
+    // Reads a 32-byte keyfile. (null, error) on a read failure or a wrong length; the bytes are never
+    // echoed in a message.
+    private static (byte[]? Key, string? Error) ReadKeyFile(string keyPath)
+    {
+        byte[] key;
+        try { key = System.IO.File.ReadAllBytes(keyPath); }
+        catch (Exception ex) { return (null, $"could not read key file: {ex.Message}"); }
+        if (key.Length != Format.AeadKeySize)
+        {
+            return (null, $"keyfile must be {Format.AeadKeySize} bytes (got {key.Length}).");
+        }
+        return (key, null);
+    }
+
+    // --- key store -------------------------------------------------------------------
+
+    private KeyInfo DescribeKey(StoredKey k) => new(
+        k.Id, k.Name, k.Fingerprint, k.Source,
+        _open.Where(o => o.KeyId == k.Id).Select(o => o.Path).ToList());
+
+    public Task<IReadOnlyList<KeyInfo>> ListKeysAsync() => OnUi(() =>
+        (IReadOnlyList<KeyInfo>)_keys.All.Select(DescribeKey).ToList());
+
+    public Task<KeyResult> AddKeyAsync(string keyPath, string? name) => OnUi(() =>
+    {
+        var (bytes, err) = ReadKeyFile(keyPath);
+        if (bytes is null)
+        {
+            return new KeyResult(false, err!);
+        }
+        var (key, added) = _keys.Add(bytes, name, keyPath);
+        string msg = added
+            ? $"Added key {key.Id} ({key.Name})."
+            : $"That key is already stored as {key.Id} ({key.Name}).";
+        return new KeyResult(true, msg, added, DescribeKey(key));
+    });
+
+    public Task<ActionResult> RenameKeyAsync(string id, string name) => OnUi(() =>
+    {
+        try
+        {
+            return _keys.Rename(id, name)
+                ? new ActionResult(true, $"Renamed {id} to '{name.Trim()}'.")
+                : new ActionResult(false, $"no key '{id}' in the key store.");
+        }
+        catch (ArgumentException ex)
+        {
+            return new ActionResult(false, ex.Message);
+        }
+    });
+
+    public Task<ActionResult> RemoveKeyAsync(string id) => OnUi(() =>
+    {
+        var key = _keys.Find(id);
+        if (key is null)
+        {
+            return new ActionResult(false, $"no key '{id}' in the key store.");
+        }
+        var users = _open.Where(o => o.KeyId == key.Id).Select(o => o.BaseName).ToList();
+        _keys.Remove(key.Id);
+        string msg = $"Removed key {key.Id} ({key.Name}).";
+        if (users.Count > 0)
+        {
+            msg += $" Open archive(s) {string.Join(", ", users)} keep their own copy of the key for saving.";
+        }
+        return new ActionResult(true, msg);
     });
 
     public Task<ActionResult> CloseArchiveAsync(string path) => OnUi(() =>
@@ -136,13 +209,10 @@ public partial class MainWindow : IAutomationHost
         {
             return new ActionResult(false, "refusing to reload: unsaved changes would be lost (pass force:true in Full mode to discard them).");
         }
-        // LoadArchive reads the key from the _key field, which is also the user's staged keyfile for
-        // the NEXT open - borrow it for this reload only, then put it back. Replacing the open copy
-        // (retargeting the active pointer, the viewer and the undo stacks) is LoadArchive's job.
-        byte[] stagedKey = _key;
-        _key = owner.Key;
-        bool loaded = LoadArchive(owner.Path);
-        _key = stagedKey;
+        // Reload with the archive's own key only (remember:false: a reload adds nothing to the key
+        // store). Replacing the open copy (retargeting the active pointer, the viewer and the undo
+        // stacks) is LoadArchive's job.
+        bool loaded = LoadArchive(owner.Path, owner.Key, null, remember: false);
         if (!loaded)
         {
             // The old in-memory copy is untouched on failure.
@@ -855,7 +925,8 @@ public partial class MainWindow : IAutomationHost
         var lifetime = Application.Current?.ApplicationLifetime as IClassicDesktopStyleApplicationLifetime;
 
         var archives = _open
-            .Select(o => new ArchiveInfo(o.Path, o.BaseName, IsDirty(o), o.Archive.Count, o.Archive.IsSpanned, o.Saving, o.BaselineLevel))
+            .Select(o => new ArchiveInfo(o.Path, o.BaseName, IsDirty(o), o.Archive.Count, o.Archive.IsSpanned, o.Saving, o.BaselineLevel, o.Archive.Encryption != EncryptionAlgo.None,
+                o.KeyId is { } kid && _keys.Find(kid) is not null ? kid : null))
             .ToList();
 
         EntryInfo? current = _currentEntry is null ? null : Describe(_currentEntry);

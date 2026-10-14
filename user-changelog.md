@@ -1,17 +1,15 @@
-## Faster saves that copy unchanged entries, a recompress action, and damaged entries listed when a save is refused
+## Encrypted archives ask for their key, refuse a wrong one, and keep loaded keys in a per-window key store
 
 **Fixed**
-- Closing or reloading an archive now lets go of its files straight away, so other programs can use them.
-- Close All no longer leaves the app pointing at an archive that was just closed.
-- Selecting an entry that cannot be read shows a message instead of crashing the app.
+- Opening an encrypted archive with the wrong key is now refused, instead of opening an archive whose entries all fail to read.
+- Selecting an entry that cannot be read no longer crashes the app.
 
 **Added**
-- Tools > Recompress archive rewrites the whole archive at the current compression level.
-- If an archive has damaged entries, saving now lists them and lets you jump to each one to delete or replace it; the file on disk is left untouched.
+- Opening an encrypted archive asks for its keyfile when none of the loaded keys fits, and asks again if the chosen key is wrong.
+- A Keys window lists the keys loaded in this window by name and fingerprint, shows which archives use each one, and lets you add, rename and remove keys.
+- Encrypted archives are marked as encrypted in the file tree, the title bar and the status bar.
 
 **Changed**
-- Saving is much faster on large archives, because only new and changed entries are compressed.
-- Changing the compression level makes the next save recompress the whole archive.
-- Opening a large archive uses far less memory.
+- Loaded keys are kept for the life of the window and tried automatically, so an archive whose key is already loaded opens without asking; keys are never saved to disk.
 
-Summary: Saves are faster and safer, large archives open with less memory, and a damaged archive now says which entries are the problem. (2026-09-30)
+Summary: Encrypted archives are now clearly marked, ask for their key, refuse the wrong one, and remember keys until the window closes. (2026-10-14)

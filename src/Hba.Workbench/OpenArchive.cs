@@ -18,6 +18,7 @@ public sealed class OpenArchive
     public string Path;
     public Archive Archive;
     public byte[] Key;
+    public string? KeyId; // the key store id of the key that opened it; null for an unencrypted archive or a key no longer in the store
     public TreeNode Root = null!;
     public string BaseName = "";
     public byte[] CleanHash = System.Array.Empty<byte>(); // logical fingerprint at last open/save

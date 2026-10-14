@@ -19,6 +19,12 @@ public interface IAutomationHost
     // Navigate (changes view state, not archive content)
     Task<ActionResult> OpenArchiveAsync(string path, string? keyPath);
     Task<ActionResult> CloseArchiveAsync(string path);
+
+    // Key store (in memory, per Workbench instance; key bytes never cross this interface)
+    Task<IReadOnlyList<KeyInfo>> ListKeysAsync();
+    Task<KeyResult> AddKeyAsync(string keyPath, string? name);
+    Task<ActionResult> RenameKeyAsync(string id, string name);
+    Task<ActionResult> RemoveKeyAsync(string id);
     Task<ActionResult> ReloadArchiveAsync(string? archivePath, bool force);
     Task<ActionResult> QuitAsync(bool force);
     Task<ActionResult> SelectEntryAsync(string path);

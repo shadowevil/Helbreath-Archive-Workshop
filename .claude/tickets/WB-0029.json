@@ -1,0 +1,29 @@
+{
+  "id": "WB-0029",
+  "summary": "Instance key store: keep loaded keys in memory, try them before prompting, and a Keys window to see and name them",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "ui",
+  "target_patch": "next",
+  "tags": [
+    "feature",
+    "archive",
+    "ui",
+    "mcp"
+  ],
+  "author": "pm",
+  "created": "2026-10-14T23:19:49Z",
+  "updated": "2026-10-14T23:24:33Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/KeyStore.cs",
+      "src/Hba.Workbench/KeysWindow.cs",
+      "src/Hba.Workbench/MainWindow.Automation.cs"
+    ],
+    "tickets": [
+      "WB-0028"
+    ]
+  },
+  "body": "User, 2026-10-14: \"So, we should then have a key store which is instance specific, and needs to be reloaded per workshop instance. But we should at least see and potentially name each key\". Earlier the same day: \"If the key is already loaded, we skip the prompt.\"\n\nReplaces the single staged key (`MainWindow._key`) with a key store that lives in memory for one Workbench instance.\n\n**Behaviour**\n- **In memory only.** No key bytes, names or paths are written to disk (not `settings.json`, not anywhere). Each new instance starts empty, and keys are loaded again.\n- **Entries:** id (`k1`, `k2`, ... per instance), name (defaults to the keyfile's file name; editable), fingerprint (first 16 hex chars of SHA-256 of the key bytes, upper case), source (the keyfile path, or null), and the open archives using it. Key bytes are never shown, logged or returned over MCP.\n- **Duplicates:** adding bytes already in the store returns the existing entry (a new name only fills an empty one).\n- **Opening an encrypted archive** tries every stored key through the WB-0028 key check (most recently used first). The first that fits opens it, and no prompt is shown. Only if none fits does the prompt appear. A key chosen in the prompt joins the store only once it opens the archive. A key that fits nothing is not added.\n- **Keys window** (replaces the old \"Key...\" menu action): a list of the stored keys with name, fingerprint, source and \"used by\". Buttons: Add keyfile..., Rename, Remove. Removing a key that an open archive uses is allowed: that archive keeps its own copy for saving (`OpenArchive.Key`) and the window says so.\n- **Each open archive records the store id** of the key that opened it (`OpenArchive.KeyId`).\n\n**MCP (automation):** `list_keys`, `add_key`, `rename_key`, `remove_key`. `open_archive` without `keyPath` tries the store. With `keyPath`, the key joins the store only if it opens the archive. `get_state` `archives[]` gains `keyId`. Refusal messages from WB-0028 are unchanged when no key fits.\n\n**Done when:** over MCP: add two keys, name and rename them, list them (no bytes on the wire), open the encrypted fixture with no keyPath (the store supplies the key), a store holding only a wrong key gives the WB-0028 wrong-key refusal, keyId is reported, remove works, a restart starts empty. The Keys window and the prompt-skip are checked by the user.\n"
+}
