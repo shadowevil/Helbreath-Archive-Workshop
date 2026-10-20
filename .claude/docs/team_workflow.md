@@ -1,17 +1,20 @@
 # team workflow
 
 How work is divided, dispatched and reported on the HBA Workbench. This is binding, together with
-`CLAUDE.md`. It is this repo's instance of `portable_workflow.md` (user, 2026-09-30); where the two
-differ, this file wins.
+`CLAUDE.md`. It is this repo's instance of the portable workflow
+(`C:\Users\ShadowEvil\.claude\skills\project-setup\references\workflow.md`; user, 2026-09-30); where the
+two differ, this file wins. Machine-wide rules (dispatching, review, git, safety) are in
+`~/.claude/CLAUDE.md`; this file holds only this repo's instance of them.
 
 ## Adoption table
 
 | Slot | This repo |
 | --- | --- |
 | Areas | `ui`, `automation` |
+| Reviewer | `review` (read-only code review before `test`; added 2026-10-20, WB-0032) |
 | Verifier | `test` |
 | Contracts | `ui` <-> `automation`: `IAutomationHost`, `Automation/Dtos.cs`, the MCP tool table, and the `MainWindow` members `MainWindow.Automation.cs` calls |
-| Scratch root | `working/.claude-working/<role>/` (gitignored) |
+| Scratch root | `.claude/scratch/<role>/<task>/` (gitignored; the global layout since 2026-10-20) |
 | Backup tool | `src/tools/scripts/backup.ps1` (sets in `.claude/.backups/`, gitignored) |
 | Changelogs | `dev-changelog.md` (technical, by area), `user-changelog.md` |
 | Ticket store | `.claude/tickets/WB-NNNN.json`, CLI `src/tools/tickets/tickets.py`, viewer `src/tools/tickets/serve.py` |
@@ -26,9 +29,10 @@ differ, this file wins.
 | Project manager | the main session | docs, `.claude/**` (except ticket writes below), `src/tools/**`, `Workshop.sln`, `src/Hba.Workbench/Hba.Workbench.csproj`, `src/Hba.Workbench/Properties/**`, `.gitignore`, `README.md`, both changelogs |
 | UI | `ui` | `src/Hba.Workbench/**` except the automation files and the PM's files above |
 | Automation | `automation` | `src/Hba.Workbench/Integration/**`, `src/Hba.Workbench/Automation/**`, `src/Hba.Workbench/MainWindow.Automation.cs`, `hba-workbench-mcp.md` |
-| Test | `test` | nothing in `src/`. Writes only `working/.claude-working/test/`, plus new tickets |
+| Review | `review` | nothing. Read-only: it reports findings on a diff and edits nothing |
+| Test | `test` | nothing in `src/`. Writes only `.claude/scratch/test/<task>/`, plus new tickets |
 
-Briefs: `.claude/agents/{ui,automation,test}.md`. Each is that agent's standing brief, and this file
+Briefs: `.claude/agents/{ui,automation,review,test}.md`. Each is that agent's standing brief, and this file
 is the contract between them.
 
 **Every agent may read the whole repo. An agent writes only inside its own area.** A change that
@@ -44,7 +48,7 @@ reads the results, and reports `verified` / `failed` / `unverified (and why)`. I
 findings come back to the PM as tickets, and the PM routes each one to the area that owns it.
 
 **Scratch does not outlive the task.** Probe scripts, fixture copies and screenshots live in
-`working/.claude-working/<role>/` and are deleted before the report. Sample archives an agent needs
+`.claude/scratch/<role>/<task>/` and are deleted before the report. Sample archives an agent needs
 are copied from `test/` into its scratch and never edited in place. The PM runs `git status --short`
 after every wave for strays.
 
@@ -87,7 +91,7 @@ The PM alone:
   something already sent, or reads as thinking aloud. A clear instruction for work not yet dispatched is
   acted on at once.
 
-Dispatch brief template (`portable_workflow.md` appendix):
+Dispatch brief template (the portable workflow's appendix):
 
 ```text
 Model verdict: <general|complex> -> <model>, because <reason>.
@@ -95,7 +99,7 @@ Task: <the user's words, quoted and dated>. Tickets: <ids>. Read first: <files>.
 Contract: <tool name / args / result / MainWindow member>, if any.
 Order of work: <steps, highest value first>.
 Out of scope: <what another area or the user owns>.
-Paths: every path written as a literal absolute path (C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\...).
+Paths: the full paths the agent will use (C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\...).
 Done when: <the check>.
 Report: files changed; numbers marked measured/derived; contracts; findings (filed as tickets, ids listed);
 dev-changelog bullets.
@@ -129,7 +133,11 @@ numbers are measured again. The ticket then closes with those numbers.
 5. **Dispatch.** Agents implement in their areas, delete their scratch, and report.
 6. **Integrate**: `git status --short` for strays, then `dotnet build Workshop.sln` with 0 errors, and the
    warnings compared with before.
-7. **Verify**: dispatch `test` against the built Debug output.
+7. **Review, then verify.** Dispatch `review` (read-only) with the diff and the goal, not the authors'
+   reasoning (global rule, 2026-10-20; WB-0032). Its findings go to the owning area as tickets or a
+   resumed dispatch, and a fix is reviewed again. Then dispatch `test` against the built Debug output.
+   A change confined to docs, `.claude/**` or `src/tools/**` skips `test`; it still gets `review` unless
+   it is a typo-level edit.
 8. **Record**: merge the bullets into `dev-changelog.md`, then generalize them into `user-changelog.md`.
 9. **Commit** on the `wb-NN-*` branch, push it, open a PR into `master`, and merge the PR with a merge
    commit once the set is closed (user rule, 2026-09-30: "yes from now on you merge as needed, but work in

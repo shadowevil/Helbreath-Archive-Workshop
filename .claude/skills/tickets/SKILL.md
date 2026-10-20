@@ -21,9 +21,9 @@ project owns its board: its tickets, `config.json`, tags and running viewer.
 | Store | `.claude/tickets/` (`config.json` for the id prefix `WB-`, first number, name and viewer port; `tags.json` for tags; `ticket.schema.json` for fields and enums) |
 | Store, absolute (for replies to a peer) | `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\.claude\tickets\` |
 | Rules doc | `.claude/docs/tickets.md`; its sections by the names this skill uses: the severity scale sect. 2, the rules section sect. 5, the peer exchange section sect. 6, the ticket-system section sect. 7 |
-| Agent briefs | `.claude/agents/{ui,automation,test}.md` |
+| Agent briefs | `.claude/agents/{ui,automation,review,test}.md` |
 | Viewer | `python src/tools/tickets/serve.py --stop`, then `python -u src/tools/tickets/serve.py --foreground` as a session background task (port 18490, `viewer_port` in `config.json`) |
-| Scratch for body files | `working/.claude-working/<role>/`; `--body-file -` (stdin) needs no file |
+| Scratch for body files | `.claude/scratch/<role>/<task>/`; `--body-file -` (stdin) needs no file |
 | Backup before editing an existing file (PM only) | from PowerShell: `& .\src\tools\scripts\backup.ps1 save -Label <task> -Files a, b` (comma-separated ticket json paths; not `powershell -File`) |
 | Design questions | a plan or decision doc under `.claude/docs/`, linked from the ticket |
 | Peer boards | `hba-lib` (session `hba-lib`; tickets `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-lib\.claude\tickets\`; our upstream: file directly, `CLAUDE.md` "Upstream"), `Helbreath` (session `Helbreath SDL3`; tickets `C:\Users\ShadowEvil\source\Helbreath-SDL\Helbreath\.claude\tickets\`; ask the user first, `CLAUDE.md` "Scope") |

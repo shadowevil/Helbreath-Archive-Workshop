@@ -1,0 +1,25 @@
+{
+  "id": "WB-0031",
+  "summary": "extract_entry fails when the destination folder does not exist, and its schema does not mark path and destFile required",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "automation",
+  "target_patch": "backlog",
+  "tags": [
+    "mcp",
+    "bug",
+    "automation"
+  ],
+  "author": "pm",
+  "created": "2026-10-20T20:55:04Z",
+  "updated": "2026-10-20T20:55:04Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/Integration/IntegrationController.cs",
+      "src/Hba.Workbench/MainWindow.Automation.cs"
+    ],
+    "tickets": []
+  },
+  "body": "Requested by Helbreath SDL3 (bridge:session_01LFdRuFkcYiU4hktmL2rgey) on 2026-10-20 via cross-session message, measured over Helbreath subagent transcripts (adopt-project-standards baseline, 2026-10-20).\n\n**Fault (as reported):** `extract_entry` failed on 33 of 343 calls (9.6%):\n- 20 were \"Could not find a part of the path\": the destination folder did not exist yet.\n- 13 were \"'path' and 'destFile' are required\": the caller omitted one of the two.\n\n**Ask (requester):** create the parent folders on extract, and mark both arguments required in the tool schema so callers see that before calling.\n\n**Recreate:** call `extract_entry` with `destFile` under a folder that does not exist; call it with only `path`.\n\n**Test:** extract to a path whose parent folders do not exist -> the file is written and the folders created; the tool schema lists `path` and `destFile` under `required`.\n\n**Done when:** both behave as in Test, verified over MCP, and the guide notes the folder creation. Check `extract_frame` and `extract_all` for the same missing-folder failure while there.\n"
+}
