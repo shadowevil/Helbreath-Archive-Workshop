@@ -103,7 +103,7 @@ public sealed class IntegrationController : IDisposable
     {
         _registry.Register(new ToolDef(
             "ping",
-            "Health check: confirms the Hba.Workbench integration is reachable and reports its version and current permission mode.",
+            "Health check: confirms the Hba.Workbench integration is reachable and reports its version and current permission mode. If the Workbench is not running nothing is listening, so the CLIENT reports a refused connection (ECONNREFUSED) or 'MCP server hba-workbench is not connected' before any Workbench code runs: that means 'not running', not a fault. Start it with helbreath_archive_workbench.exe --mcp (single-instance: a second launch forwards to the running one).",
             EmptySchema,
             IntegrationMode.Observe,
             _ => Task.FromResult(ToolResult.Json(new
@@ -137,7 +137,7 @@ public sealed class IntegrationController : IDisposable
                     destFile = new
                     {
                         type = "string",
-                        description = "Absolute .png path to write to; omit to receive inline image blocks instead.",
+                        description = "Absolute .png path to write to (Full mode); missing parent folders are created. Omit to receive inline image blocks instead.",
                     },
                 },
             },
@@ -168,6 +168,11 @@ public sealed class IntegrationController : IDisposable
                     if (!destFile.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
                     {
                         return ToolResult.Err($"destFile must end in .png (got '{destFile}') - refusing to overwrite it.");
+                    }
+                    // Absolute, valid path required; missing parent folders are created (WB-0031).
+                    if (DestPath.PrepareFile(destFile, "destFile") is { } badDest)
+                    {
+                        return ToolResult.Err(badDest);
                     }
                     var written = new List<object>();
                     try
@@ -675,7 +680,7 @@ public sealed class IntegrationController : IDisposable
                 properties = new
                 {
                     index = new { type = "integer", description = "Zero-based frame index." },
-                    destFile = new { type = "string", description = "Absolute output file path." },
+                    destFile = new { type = "string", description = "Required. Absolute output file path; missing parent folders are created." },
                     format = new { type = "string", @enum = new[] { "png", "webp" } },
                     path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." },
                 },
@@ -712,7 +717,7 @@ public sealed class IntegrationController : IDisposable
         _registry.Register(new ToolDef(
             "export_frames_json",
             "Write a spritesheet's frame table to a JSON file on disk: {sheetW, sheetH, frames:[{index,x,y,w,h,pivotX,pivotY}]}. Each frame carries the same 'index' field get_frames returns, so the two shapes are interchangeable and import_frames_json accepts either. 'path' selects the sheet; omit for the entry on screen. (To read the frames inline instead, use get_frames, or list_entries includeFrames:true for a whole archive.)",
-            new { type = "object", properties = new { destFile = new { type = "string", description = "Absolute output .json path." }, path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } }, required = new[] { "destFile" } },
+            new { type = "object", properties = new { destFile = new { type = "string", description = "Required. Absolute output .json path; missing parent folders are created." }, path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } }, required = new[] { "destFile" } },
             IntegrationMode.Full,
             async a => { string? df = Str(a, "destFile"); return df is null ? ToolResult.Err("'destFile' is required.") : AsResult(await _host.ExportFramesJsonAsync(df, Str(a, "path"))); }));
 
@@ -886,14 +891,14 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "extract_entry",
-            "Extract one entry to a file on disk. Images/spritesheets are re-encoded (format inferred from destFile's extension, or 'format' png/webp); other types are written raw.",
+            "Extract one entry to a file on disk. BOTH 'path' (the entry) and 'destFile' (the output) are required. Missing parent folders of destFile are created. Images/spritesheets are re-encoded (format inferred from destFile's extension, or 'format' png/webp); other types are written raw.",
             new
             {
                 type = "object",
                 properties = new
                 {
-                    path = new { type = "string" },
-                    destFile = new { type = "string", description = "Absolute output file path." },
+                    path = new { type = "string", description = "Required. The entry path inside the archive (e.g. 'sprites/hero.spr')." },
+                    destFile = new { type = "string", description = "Required. Absolute output file path; missing parent folders are created." },
                     format = new { type = "string", @enum = new[] { "png", "webp" } },
                 },
                 required = new[] { "path", "destFile" },
@@ -908,7 +913,7 @@ public sealed class IntegrationController : IDisposable
         _registry.Register(new ToolDef(
             "extract_all",
             "Extract an entire archive to a folder on disk (images re-encoded in the configured format). 'archive' picks which open archive; omit for the active one.",
-            new { type = "object", properties = new { destDir = new { type = "string", description = "Absolute output folder." }, archive = new { type = "string" } }, required = new[] { "destDir" } },
+            new { type = "object", properties = new { destDir = new { type = "string", description = "Required. Absolute output folder; created (with any missing parents) if absent." }, archive = new { type = "string" } }, required = new[] { "destDir" } },
             IntegrationMode.Full,
             async a => { string? dd = Str(a, "destDir"); return dd is null ? ToolResult.Err("'destDir' is required.") : AsResult(await _host.ExtractAllAsync(Str(a, "archive"), dd)); }));
 

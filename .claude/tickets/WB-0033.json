@@ -1,0 +1,26 @@
+{
+  "id": "WB-0033",
+  "summary": "screenshot captures before its mode and argument checks, so a refused call still does the capture",
+  "status": "open",
+  "severity": "low",
+  "owner_area": "automation",
+  "target_patch": "backlog",
+  "tags": [
+    "mcp",
+    "bug",
+    "automation"
+  ],
+  "author": "pm",
+  "created": "2026-10-20T21:19:55Z",
+  "updated": "2026-10-20T21:19:55Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/Integration/IntegrationController.cs"
+    ],
+    "tickets": [
+      "WB-0031"
+    ]
+  },
+  "body": "Found by the read-only review of WB-0031 (2026-10-20); pre-existing, not introduced by that change.\n\n**Fault:** `screenshot` (`IntegrationController.cs`, about lines 162-176 as of 2026-10-20) captures the windows before it checks Full mode, the `.png` extension and the destination path, so a call that is then refused has already done the capture work.\n\n**Fix:** run every argument and mode check before the capture.\n\n**Done when:** a refused `screenshot` (Observe mode, a non-.png `destFile`, a relative path) returns `ok:false` without capturing, verified over MCP.\n"
+}

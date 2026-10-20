@@ -1,7 +1,7 @@
 {
   "id": "WB-0030",
   "summary": "ping reports a closed Workbench as an error (ECONNREFUSED); agents use it as a liveness probe",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "automation",
   "target_patch": "backlog",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-20T20:55:00Z",
-  "updated": "2026-10-20T20:55:00Z",
+  "updated": "2026-10-20T21:23:56Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,5 @@
     ],
     "tickets": []
   },
-  "body": "Requested by Helbreath SDL3 (bridge:session_01LFdRuFkcYiU4hktmL2rgey) on 2026-10-20 via cross-session message, measured over Helbreath subagent transcripts (adopt-project-standards baseline, 2026-10-20).\n\n**Fault (as reported):** `ping` failed on 23 of 43 calls (53.5%); 21 of those were `ECONNREFUSED`. Agents use `ping` as a liveness probe, so \"not running\" is an expected answer, not a fault.\n\n**Ask (requester):** return `{ok:false, running:false}` instead of an error, or say in the tool description that a refused connection means the Workbench is not running.\n\n**PM note (not yet verified):** with the Workbench closed its MCP server is not listening, so `ECONNREFUSED` comes from the client before any Workbench code runs; the app cannot answer `running:false`. The fix within reach is documentation: the `ping` description and `hba-workbench-mcp.md` say that a refused connection means not running, and how to start it. The other 2 failures are unexplained; find out what they were.\n\n**Recreate:** close the Workbench, then call `mcp__hba-workbench__ping`.\n\n**Done when:** the `ping` tool description and the guide state the not-running case, and the 2 non-ECONNREFUSED failures are explained or ticketed.\n"
+  "body": "Requested by Helbreath SDL3 (bridge:session_01LFdRuFkcYiU4hktmL2rgey) on 2026-10-20 via cross-session message, measured over Helbreath subagent transcripts (adopt-project-standards baseline, 2026-10-20).\n\n**Fault (as reported):** `ping` failed on 23 of 43 calls (53.5%); 21 of those were `ECONNREFUSED`. Agents use `ping` as a liveness probe, so \"not running\" is an expected answer, not a fault.\n\n**Ask (requester):** return `{ok:false, running:false}` instead of an error, or say in the tool description that a refused connection means the Workbench is not running.\n\n**PM note (not yet verified):** with the Workbench closed its MCP server is not listening, so `ECONNREFUSED` comes from the client before any Workbench code runs; the app cannot answer `running:false`. The fix within reach is documentation: the `ping` description and `hba-workbench-mcp.md` say that a refused connection means not running, and how to start it. The other 2 failures are unexplained; find out what they were.\n\n**Recreate:** close the Workbench, then call `mcp__hba-workbench__ping`.\n\n**Done when:** the `ping` tool description and the guide state the not-running case, and the 2 non-ECONNREFUSED failures are explained or ticketed.\n\n**Done, 2026-10-20** (branch wb-13-mcp-extract-ping): the `ping` description and the guide say a refused connection or \"MCP server hba-workbench is not connected\" means the Workbench is not running, with the `--mcp` start. The other 2 failures in the Helbreath data were that \"not connected\" client message (found by automation). Reviewed (PASS) and verified over MCP: the description is in `tools/list`, and a POST after `quit` gets ConnectionRefused (10061).\n"
 }

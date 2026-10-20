@@ -561,7 +561,27 @@ public partial class MainWindow : IAutomationHost
         WithEntry(path, "a spritesheet", (e, o) => MoveFrameCore(e, o, index, to));
 
     public Task<ActionResult> ExtractFrameAsync(int index, string destFile, string? format, string? path) =>
-        WithEntry(path, "a spritesheet", (e, _) => ExtractFrameCore(e, index, destFile, format));
+        WithEntry(path, "a spritesheet", (e, _) =>
+        {
+            // ExtractFrameCore (ui-owned) writes the file without creating folders, so the parent
+            // is created here first (WB-0031) - but only after the same frame checks the core makes,
+            // so a refused call (bad index, no pixels, zero-size frame) leaves no empty folder behind.
+            if (e.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
+            {
+                return (false, $"frame index {index} out of range.");
+            }
+            if (!IsExtractableImage(e, out int pw, out int ph))
+            {
+                return (false, "this sheet has no viewable pixel data.");
+            }
+            if (sheet.Frames[index] is { W: 0 } or { H: 0 })
+            {
+                return (false, $"frame {index} has zero size.");
+            }
+            return DestPath.PrepareFile(destFile, "destFile") is { } badDest
+                ? (false, badDest)
+                : ExtractFrameCore(e, index, destFile, format);
+        });
 
     public Task<ActionResult> ReplaceFrameAsync(int index, string sourceFile, string? path) =>
         WithEntry(path, "a spritesheet", (e, o) =>
@@ -578,6 +598,10 @@ public partial class MainWindow : IAutomationHost
             if (e.Sheet is not { } sheet)
             {
                 return (false, "not a spritesheet entry.");
+            }
+            if (DestPath.PrepareFile(destFile, "destFile") is { } badDest)
+            {
+                return (false, badDest);
             }
             try { System.IO.File.WriteAllText(destFile, FramesToJson(sheet)); }
             catch (Exception ex) { return (false, $"export failed: {ex.Message}"); }
@@ -833,6 +857,10 @@ public partial class MainWindow : IAutomationHost
             return new ActionResult(false, $"no entry found at '{path}'.");
         }
         var entry = hit.Entry;
+        if (DestPath.PrepareFile(destFile, "destFile") is { } badDest)
+        {
+            return new ActionResult(false, badDest);
+        }
         try
         {
             if (IsExtractableImage(entry, out int w, out int h))
@@ -856,6 +884,10 @@ public partial class MainWindow : IAutomationHost
         if (owner is null)
         {
             return new ActionResult(false, "no archive open to extract.");
+        }
+        if (DestPath.PrepareDir(destDir, "destDir") is { } badDest)
+        {
+            return new ActionResult(false, badDest);
         }
         string imgFmt = BitmapUtil.NormalizeImageFormat(_settings.ExtractImageFormat);
         int count = 0, images = 0;
