@@ -1,0 +1,23 @@
+{
+  "id": "WB-0034",
+  "summary": "Prune merged feature branches: origin keeps only master and the branch in flight",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    "workflow"
+  ],
+  "author": "pm",
+  "created": "2026-10-20T21:41:41Z",
+  "updated": "2026-10-20T21:42:52Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "CLAUDE.md",
+      ".claude/docs/team_workflow.md"
+    ],
+    "tickets": []
+  },
+  "body": "User rule, 2026-10-20: \"Please make sure we are pruning the remote git branches we create. Only branch should be your current feature branch and the main branch(es) required during setup.\"\n\n**Done the same day:** pruned 7 merged remote `wb-*` branches (origin now holds only `master`) and 13 merged local ones (`git branch -d`, all merged). Rule recorded in `CLAUDE.md` \"Git, backups, changelogs\" (\"Prune the branches we create\"), `team_workflow.md` lifecycle step 10, and memory.\n\n**Enforcement:** the user turned on the GitHub repo setting \"Automatically delete head branches\" (`delete_branch_on_merge: true`, verified via the API) and ruled: \"This would avoid the need for a hook.\" No hook is built; the local prune (`git fetch --prune origin`, `git branch -d`) is part of the merge step.\n"
+}

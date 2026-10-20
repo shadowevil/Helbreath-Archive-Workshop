@@ -56,6 +56,14 @@ the binding version for this repo is **this file plus [.claude/docs/team_workflo
   nothing reaches `master` except through a PR. Versions and releases stay the user's call. After a PR
   merges, catch the local `master` up with `git merge --ff-only origin/master`. Checked log-only by the
   hook rules `no-commit-on-master`, `no-push-to-master` and `pr-merge-merge-commit` (`.claude/hooks/RULES.md`).
+- **Prune the branches we create** (user rule, 2026-10-20: "Please make sure we are pruning the remote git
+  branches we create. Only branch should be your current feature branch and the main branch(es) required
+  during setup."). GitHub deletes a PR's head branch when it merges (repo setting "Automatically delete
+  head branches", on since 2026-10-20). After the merge and the `master` ff-only catch-up (on `master`),
+  run `git fetch --prune origin` and delete the local branch with `git branch -d wb-NN-<name>` (it refuses
+  an unmerged branch); if the remote branch
+  survived, `git push origin --delete wb-NN-<name>`. The remote holds only `master` and the one feature
+  branch in flight. Never delete a branch that is not merged into `master`.
 - **Back up before modifying an existing file**. From PowerShell:
   `& .\src\tools\scripts\backup.ps1 save -Label <name> -Files a, b [-NewFiles c]`. Do not use
   `powershell -File`, which passes `a,b` as one path. Purge a set after the user confirms, or after
