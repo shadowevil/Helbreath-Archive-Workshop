@@ -1,7 +1,7 @@
 {
   "id": "WB-0027",
   "summary": "Viewing an entry in an encrypted archive crashed the published Workbench (stale publish; wrong key surfaces only at read)",
-  "status": "in_review",
+  "status": "done",
   "severity": "high",
   "owner_area": "ui",
   "target_patch": "next",
@@ -12,15 +12,16 @@
   ],
   "author": "pm",
   "created": "2026-10-14T23:10:48Z",
-  "updated": "2026-10-14T23:13:29Z",
+  "updated": "2026-10-14T23:29:27Z",
   "links": {
     "commits": [
-      "55e82bc"
+      "55e82bc",
+      "7c75646"
     ],
     "files": [
       "src/Hba.Workbench/MainWindow.axaml.cs:1430"
     ],
     "tickets": []
   },
-  "body": "Reported by the user on 2026-10-14: an encrypted `.hba` opens in the Workbench, but selecting an entry to view it crashes the app.\n\n**Evidence** (Windows Application log, .NET Runtime 1026, 18:06:15 and 18:06:39): unhandled `System.IO.InvalidDataException: hba crypto: decrypt/authentication failed (wrong key or tampered)` from `Codec.AeadDecrypt` <- `Entry.get_Raw` <- `MainWindow.BuildBody` <- `ShowEntry` <- `OnEntrySelected`. Process: `src/Hba.Workbench/bin/publish/helbreath_archive_workbench.exe`.\n\n**Cause, two parts:**\n1. The published copy was stale: built 2026-08-01 from the old `repos4` checkout, 38 commits behind master. Master has caught read failures in `ShowEntry` since 55e82bc (2026-09-30), showing \"Could not read <path>: ...\" in the viewer instead of dying. That fix was never published.\n2. The archive was opened with a key that is not its own. `Hba.Core` `Archive.Open` checks only the key length (32 bytes); without an encrypted dictionary a wrong key surfaces at the first entry read (confirmed by hba-lib, HBA-0054). Likely archive: `Helbreath/demo/published/content.hba` (17:22). `hbacli verify` fails 20 of 20 entries with both `demo/build/Debug/vault.key` (rewritten 18:02) and `demo/build/Release/vault.key` (17:34), which differ from each other: the key the archive was made with is no longer on disk. That is the Helbreath demo build's concern, not a Workbench or library fault.\n\n**Fix:** republished `bin/publish` from master (b/u set `20261014-181008-publish-0801`), building against hba-lib d323be6 (its latest master, nothing in flight).\n\n**Done when:** the republished build, given an encrypted archive and a wrong 32-byte key, shows the read error in the viewer for a selected entry and keeps running (verified over MCP).\n\nFollow-up (separate ticket): refuse the open itself when the key is wrong.\n\n**Correction, 2026-10-14 (hba-lib, re-verified by PM):** content.hba was rebuilt at 18:12:43. `hbacli verify` now passes 20 of 20 with `demo/build/Debug/vault.key` and fails 20 of 20 with `demo/build/Release/vault.key`. So the key does exist (Debug); the crash is consistent with opening the archive with the Release key. The cause and fix above stand.\n"
+  "body": "Reported by the user on 2026-10-14: an encrypted `.hba` opens in the Workbench, but selecting an entry to view it crashes the app.\n\n**Evidence** (Windows Application log, .NET Runtime 1026, 18:06:15 and 18:06:39): unhandled `System.IO.InvalidDataException: hba crypto: decrypt/authentication failed (wrong key or tampered)` from `Codec.AeadDecrypt` <- `Entry.get_Raw` <- `MainWindow.BuildBody` <- `ShowEntry` <- `OnEntrySelected`. Process: `src/Hba.Workbench/bin/publish/helbreath_archive_workbench.exe`.\n\n**Cause, two parts:**\n1. The published copy was stale: built 2026-08-01 from the old `repos4` checkout, 38 commits behind master. Master has caught read failures in `ShowEntry` since 55e82bc (2026-09-30), showing \"Could not read <path>: ...\" in the viewer instead of dying. That fix was never published.\n2. The archive was opened with a key that is not its own. `Hba.Core` `Archive.Open` checks only the key length (32 bytes); without an encrypted dictionary a wrong key surfaces at the first entry read (confirmed by hba-lib, HBA-0054). Likely archive: `Helbreath/demo/published/content.hba` (17:22). `hbacli verify` fails 20 of 20 entries with both `demo/build/Debug/vault.key` (rewritten 18:02) and `demo/build/Release/vault.key` (17:34), which differ from each other: the key the archive was made with is no longer on disk. That is the Helbreath demo build's concern, not a Workbench or library fault.\n\n**Fix:** republished `bin/publish` from master (b/u set `20261014-181008-publish-0801`), building against hba-lib d323be6 (its latest master, nothing in flight).\n\n**Done when:** the republished build, given an encrypted archive and a wrong 32-byte key, shows the read error in the viewer for a selected entry and keeps running (verified over MCP).\n\nFollow-up (separate ticket): refuse the open itself when the key is wrong.\n\n**Correction, 2026-10-14 (hba-lib, re-verified by PM):** content.hba was rebuilt at 18:12:43. `hbacli verify` now passes 20 of 20 with `demo/build/Debug/vault.key` and fails 20 of 20 with `demo/build/Release/vault.key`. So the key does exist (Debug); the crash is consistent with opening the archive with the Release key. The cause and fix above stand.\n\n**Done, 2026-10-14:** merged in PR #5 (7c75646, merge ff96794). Verified over MCP on a Debug copy: 6 of 6 checks (damaged entry shows \"Could not read ...\" and the app stays up). The user's copy was republished from master the same day.\n"
 }

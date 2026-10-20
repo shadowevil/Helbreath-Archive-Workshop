@@ -21,7 +21,9 @@ test/
 # credentials: per-machine, issued to one account, and never committed.
 tokens/
 
-# Per-role agent scratch (deleted before each report) and pre-change backup sets.
+# Agent scratch, .claude/scratch/<role>/<task>/ (global layout since 2026-10-20; deleted before each
+# report), the pre-2026-10-20 scratch root `working/` until it is emptied, and pre-change backup sets.
+.claude/scratch/
 working/
 .claude/.backups/
 # Ticket viewer runtime state (pid file + log).

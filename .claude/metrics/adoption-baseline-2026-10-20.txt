@@ -1,0 +1,34 @@
+﻿project: C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop
+transcripts: 3 main, 24 subagent   unique tool calls: 1666   failed: 52 (3.1%)
+
+A. ORIENTATION (subagent segments: each real dispatch or resume)
+   turns before first edit, segments that edited: n 18  median 8  p75 10  mean 8.2
+   segments with no edit (read-only work, or never reached an edit): 7
+
+B. DOCS (approximate for shell commands)  0.4M of 3.7M tool-output chars (10.6%)
+   file                                                  reads per read search srch chr
+   .claude/docs/tickets.md                                  26     3.2k     39      72k
+   CLAUDE.md                                                27     1.0k     52      36k
+   .claude/docs/team_workflow.md                             8     5.2k     18      13k
+   .claude/agents/test.md                                    8     2.3k      5       8k
+   .claude/docs/changelog_format.md                          3     5.8k      5       8k
+   .claude/agents/ui.md                                      5     2.9k      6       5k
+   .claude/agents/automation.md                              4     2.8k      8       6k
+   .claude/agents                                            6     1.0k     13       9k
+   .claude/docs                                              6     1.1k     10       6k
+   .claude/docs/portable_workflow.md                         0     0.0k      8       3k
+   .claude/design/decisions/display-scaling.md               0     0.0k      1       1k
+   .claude/design/decisions.md                               1     0.9k      0       0k
+
+C. FRICTION
+   hook denials: 2 (0.12 per 100 calls)
+     W2                   2 across 2 transcripts
+   tool errors by tool (rate = errors per call of that tool):
+     Bash                                        34 of    712 (4.8%)
+     PowerShell                                  15 of    184 (8.2%)
+     Write                                        1 of    191 (0.5%)
+
+D. HABITS
+   heredoc-written scripts: 185 (20.6 per 100 shell calls)
+   PowerShell code searches: 8 (4.3 per 100 PowerShell calls); Grep tool calls: 86
+   subagent reads of CLAUDE.md / agent briefs (already in context): 10

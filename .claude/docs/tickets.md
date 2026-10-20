@@ -90,19 +90,19 @@ hand into a JSON string is where tickets break; the CLI takes the body from a fi
 ```
 python src/tools/tickets/tickets.py new --summary "Pivot dot drifts after a frame crop" \
     --severity medium --owner ui --author test --tags ui,pivots,bug \
-    --body-file working/.claude-working/<role>/body.md \
+    --body-file .claude/scratch/<role>/<task>/body.md \
     --link-file src/Hba.Workbench/MainWindow.axaml.cs:120 --link-ticket WB-0001
 python src/tools/tickets/tickets.py set WB-0002 --status in_progress
 python src/tools/tickets/tickets.py set WB-0002 --status in_review
 python src/tools/tickets/tickets.py set WB-0002 --status done --link-commit 1a2b3c4
 python src/tools/tickets/tickets.py set 2 --add-tag frames --remove-tag ui --severity low
-python src/tools/tickets/tickets.py set WB-0002 --body-file working/.claude-working/<role>/body.md
-python src/tools/tickets/tickets.py set WB-0002 --append-body-file working/.claude-working/<role>/addition.md
+python src/tools/tickets/tickets.py set WB-0002 --body-file .claude/scratch/<role>/<task>/body.md
+python src/tools/tickets/tickets.py set WB-0002 --append-body-file .claude/scratch/<role>/<task>/addition.md
 python src/tools/tickets/tickets.py list --active --owner ui
 python src/tools/tickets/tickets.py list --tag mcp --severity high,medium --text pivot
 python src/tools/tickets/tickets.py show WB-0002
 python src/tools/tickets/tickets.py validate
-python src/tools/tickets/tickets.py import working/.claude-working/<role>/records.json --dry-run
+python src/tools/tickets/tickets.py import .claude/scratch/<role>/<task>/records.json --dry-run
 ```
 
 `import` creates many tickets from one JSON file, with their original dates. It is for migrating from another
@@ -121,7 +121,7 @@ tracker (Ticket Master's `ADOPTING.md`, "Migrating from another tracker"), not f
 - `validate` checks every file against the schema, file name = id, duplicate ids, tags defined in
   `tags.json`, ticket links that resolve, `updated` not before `created`. It exits 1 on any problem - run it
   after editing tickets, and before a commit that touches `.claude/tickets/`.
-- The body file lives in the author's scratch (`working/.claude-working/<role>/`), never among the tickets, and
+- The body file lives in the author's scratch (`.claude/scratch/<role>/<task>/`), never among the tickets, and
   is deleted after use; `--body-file -` needs no file at all.
 
 ## 4. The viewer
