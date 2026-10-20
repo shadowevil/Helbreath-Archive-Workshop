@@ -22,9 +22,8 @@ test/
 tokens/
 
 # Agent scratch, .claude/scratch/<role>/<task>/ (global layout since 2026-10-20; deleted before each
-# report), the pre-2026-10-20 scratch root `working/` until it is emptied, and pre-change backup sets.
+# report), and pre-change backup sets.
 .claude/scratch/
-working/
 .claude/.backups/
 # Ticket viewer runtime state (pid file + log).
 build/tickets/

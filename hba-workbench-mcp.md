@@ -1,5 +1,7 @@
 # HBA Workbench — MCP Agent Guide
 
+*Assessed 2026-10-20 (24 KB): split into a lean index plus sidecars (connect, tools, gotchas, pivots) - recommended, not yet done. Agents come for one fact (a tool's args, one gotcha), not the whole picture: in the Helbreath transcripts 40 of 58 direct accesses were a targeted Read (offset) or Grep, 18 were whole reads, and the sections stand alone (a few "see §N" pointers, kept by preserving numbering).*
+
 How an AI agent drives the **Helbreath Archive Workbench** (the Avalonia app that edits `.hba`
 archives) through its built-in MCP server. The server lets you inspect and edit archives — browse
 entries, edit spritesheet frames/pivots, drive the animation preview, and take screenshots — with no
@@ -96,12 +98,12 @@ returns image blocks unless you pass `destFile`.
 ### Observe — perceive & navigate
 | Tool | Args | Purpose |
 |------|------|---------|
-| `ping` | — | Health + version + current mode. |
+| `ping` | — | Health + version + current mode. **A closed Workbench cannot answer:** nothing listens, so the client itself fails (`ECONNREFUSED`, or `MCP server "hba-workbench" is not connected`) before any Workbench code runs. Treat that as "not running" (an expected answer, not a fault) and start it with `--mcp` (§1). |
 | `get_state` | — | **Primary "eyes":** open archives (path, dirty, count, `saving`, `baselineLevel`, `encrypted`, `keyId`), active archive, current entry, selected frame, open windows, settings. `archives[].baselineLevel` is the compression level that archive is assumed stored at (the setting when it was opened/reloaded, then each successful save's level): when it differs from `settings.compressionLevel`, the next save recompresses the whole archive. `archives[].encrypted` is `true` when the archive is encrypted (it is open, so the key passed the open check). `archives[].keyId` is the key-store id (`list_keys`) of the key that opened it; absent for a plain archive or once that key has been removed. |
 | `list_entries` | `archive?`, `includeFrames?` | All entries: path, type, sizes, flags, dimensions (no decode). `includeFrames:true` also returns every sheet's **full frame table** — audits a whole archive's pivots in one call instead of a `get_frames` per sheet. |
 | `get_entry` | `path`, `includeText?` | One entry's details; text for data/json; frame table for sheets. |
 | `get_frames` | `path?` | Frame table `[{index,x,y,w,h,pivotX,pivotY}]` (defaults to current sheet). A bad path returns `{ok:false,error}` + `isError`, never a bare null. |
-| `screenshot` | `target?`, `destFile?` | PNG of `main` (default) / `animation` / `all` / a window-title substring. `destFile` **writes to disk** and returns `{ok,files:[{path,width,height}]}` instead of inline base64 — it is a disk write, so it needs **Full** mode and the path must end in `.png`. |
+| `screenshot` | `target?`, `destFile?` | PNG of `main` (default) / `animation` / `all` / a window-title substring. `destFile` **writes to disk** and returns `{ok,files:[{path,width,height}]}` instead of inline base64 — it is a disk write, so it needs **Full** mode, the path must be absolute and end in `.png`, and missing parent folders are created. |
 | `open_archive` | `path`, `keyPath?` | Open a `.hba` from disk (this is how you open files). Without `keyPath` an encrypted archive is tried against the instance's stored keys (`list_keys`); with `keyPath` (a 32-byte keyfile) only that key is tried, and it joins the store only if it opens the archive. It never prompts, and a refused open adds nothing to the workspace or the store. See the encrypted-archives gotcha below. |
 | `list_keys` | — | The instance key store: `{keys:[{id,name,fingerprint,source,usedBy:[archive paths]}]}`. In memory only, starts empty in every instance. Key bytes are never returned. |
 | `add_key` | `path`, `name?` | Add a 32-byte keyfile to the store without opening anything. Returns `{ok:true,added,message,key:{...}}`; `added:false` and the existing entry if those key bytes were already stored. Fails (`ok:false`) if the file is unreadable or not 32 bytes. |
@@ -131,9 +133,9 @@ returns image blocks unless you pass `destFile`.
 | `auto_rectangle` | `path?` | Auto-detect frame rectangles from the pixels (8-connected non-transparent groups, overlapping boxes merged); **additive** (skips pixels already inside a frame); promotes a plain image to a spritesheet. |
 | `combine_frames` | `indices?`, `path?` | Merge 2+ frames into one bounding-box union (pivot reset to 0,0); omit `indices` to use the current selection. |
 | `move_frame` | `index`, `to`, `path?` | Reorder a frame to a new index (move up/down = ±1, or any absolute position). |
-| `extract_frame` | `index`, `destFile`, `format?`, `path?` | Export one frame's pixels to a PNG/WebP file. |
+| `extract_frame` | `index`, `destFile`, `format?`, `path?` | Export one frame's pixels to a PNG/WebP file. `index` and `destFile` required; missing parent folders are created. |
 | `replace_frame` | `index`, `sourceFilePath`, `path?` | Replace one frame's pixels from an image (must match the frame's exact WxH). |
-| `export_frames_json` | `destFile`, `path?` | Write the frame table (dims + all frames, each with its `index`) to a JSON file — same frame shape as `get_frames`. |
+| `export_frames_json` | `destFile`, `path?` | Write the frame table (dims + all frames, each with its `index`) to a JSON file — same frame shape as `get_frames`. Missing parent folders of `destFile` are created. |
 | `import_frames_json` | `sourceFilePath?`, `frames?`, `path?` | Replace the whole frame table from a JSON file **or an inline `frames` array** (no temp file). An `index` field is ignored, so `get_frames` / `export_frames_json` output feeds straight back in. |
 | `delete_all_frames` | `path?` | Remove every frame rectangle (pixels kept). |
 | `arrange_frames` | `tight?`,`columns?`,`spacing?`,`margin?`,`maxWidth?`,`maxHeight?`,`path?` | Compact the sheet: crop to frames and repack (shelf-pack or dynamic grid). |
@@ -144,8 +146,8 @@ returns image blocks unless you pass `destFile`.
 | `rename_entry` | `oldPath`, `newPath` | Rename/move an entry or a folder prefix. |
 | `delete_entry` | `path` | Delete an entry or a whole folder prefix. |
 | `save_archive` | `archive?`, `recompress?` | Durable atomic write (tmp + flush + swap; a kill leaves the complete old or new file, never a torn one — see the scoping note in §5). Returns disk proof: the number of `entries` written plus each file's path, byte size, and sha256 **re-read from disk**, and `level` (the zstd level used) and `recompressed` (whether every entry was rewritten). Assert on `entries` to confirm an add/delete actually landed. Dirty clears only on success. By default unchanged entries are **copied as stored** and only new/changed ones are compressed, so a save of a big archive is fast; it recompresses **everything** when `settings.compressionLevel` differs from the archive's `baselineLevel`, or when `recompress:true` forces it. A refused save (corrupt entries) fails with `corruptEntries` — see §5. |
-| `extract_entry` | `path`, `destFile`, `format?` | Export one entry (images re-encoded png/webp; else raw). |
-| `extract_all` | `destDir`, `archive?` | Export the whole archive to a folder. |
+| `extract_entry` | `path`, `destFile`, `format?` | Export one entry (images re-encoded png/webp; else raw). **`path` and `destFile` are both required** (declared in the schema); missing parent folders of `destFile` are created. |
+| `extract_all` | `destDir`, `archive?` | Export the whole archive to a folder (`destDir` and any missing parents are created). |
 | `set_setting` | `key`, `value` | `autoSave`(bool), `compressionLevel`(1-22), `extractImageFormat`(png/webp), `backdrop`. `compressionLevel` is the level for **new and changed** entries on save; changing it makes the next save of each open archive recompress the whole archive (compare `archives[].baselineLevel`). |
 
 ---
@@ -220,6 +222,19 @@ returns image blocks unless you pass `destFile`.
     entry among readable ones still opens normally.
   - `remove_key` never breaks an open archive: it keeps its own copy of the key for saving and
     `reload_archive`. `reload_archive` uses that copy and does not add to the store.
+- **Destination paths: absolute, folders created.** Every tool that writes to a caller-named location
+  (`screenshot destFile`, `extract_entry`, `extract_frame`, `export_frames_json` `destFile`,
+  `extract_all` `destDir`) requires an **absolute, valid** path (otherwise `{ok:false,error}`: `'destFile'
+  must be an absolute path (got '...')`) and **creates the missing parent folders** before writing, so no
+  mkdir first. Tools that take required args declare them in the schema's `required` list; the
+  conditional cases the schema cannot express are `import_frames_json` (pass `frames` **or**
+  `sourceFilePath`), `animation_control` (`goto` needs `frame`) and `distribute_pivots` (`constant`
+  needs `constantX`).
+- **Workbench closed = client-side failure.** `ECONNREFUSED` or `MCP server "hba-workbench" is not
+  connected` on any call, `ping` included, means the Workbench is not running (or integration is Off):
+  nothing is listening, so no Workbench code ran and it cannot answer `running:false`. Launch it with
+  `--mcp` (§1). Measured over the Helbreath transcripts: of the failed `ping` calls, all were one of
+  these two messages.
 - **JSON path escaping.** Tool args are JSON — pass paths with **forward slashes** (`C:/dir/x.hba`) or
   escaped backslashes. Archive-targeting tools also accept the **base name** (e.g. `"x.hba"`), which
   sidesteps path escaping entirely.

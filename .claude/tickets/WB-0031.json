@@ -1,7 +1,7 @@
 {
   "id": "WB-0031",
   "summary": "extract_entry fails when the destination folder does not exist, and its schema does not mark path and destFile required",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "automation",
   "target_patch": "backlog",
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-20T20:55:04Z",
-  "updated": "2026-10-20T20:55:04Z",
+  "updated": "2026-10-20T21:23:56Z",
   "links": {
     "commits": [],
     "files": [
@@ -21,5 +21,5 @@
     ],
     "tickets": []
   },
-  "body": "Requested by Helbreath SDL3 (bridge:session_01LFdRuFkcYiU4hktmL2rgey) on 2026-10-20 via cross-session message, measured over Helbreath subagent transcripts (adopt-project-standards baseline, 2026-10-20).\n\n**Fault (as reported):** `extract_entry` failed on 33 of 343 calls (9.6%):\n- 20 were \"Could not find a part of the path\": the destination folder did not exist yet.\n- 13 were \"'path' and 'destFile' are required\": the caller omitted one of the two.\n\n**Ask (requester):** create the parent folders on extract, and mark both arguments required in the tool schema so callers see that before calling.\n\n**Recreate:** call `extract_entry` with `destFile` under a folder that does not exist; call it with only `path`.\n\n**Test:** extract to a path whose parent folders do not exist -> the file is written and the folders created; the tool schema lists `path` and `destFile` under `required`.\n\n**Done when:** both behave as in Test, verified over MCP, and the guide notes the folder creation. Check `extract_frame` and `extract_all` for the same missing-folder failure while there.\n"
+  "body": "Requested by Helbreath SDL3 (bridge:session_01LFdRuFkcYiU4hktmL2rgey) on 2026-10-20 via cross-session message, measured over Helbreath subagent transcripts (adopt-project-standards baseline, 2026-10-20).\n\n**Fault (as reported):** `extract_entry` failed on 33 of 343 calls (9.6%):\n- 20 were \"Could not find a part of the path\": the destination folder did not exist yet.\n- 13 were \"'path' and 'destFile' are required\": the caller omitted one of the two.\n\n**Ask (requester):** create the parent folders on extract, and mark both arguments required in the tool schema so callers see that before calling.\n\n**Recreate:** call `extract_entry` with `destFile` under a folder that does not exist; call it with only `path`.\n\n**Test:** extract to a path whose parent folders do not exist -> the file is written and the folders created; the tool schema lists `path` and `destFile` under `required`.\n\n**Done when:** both behave as in Test, verified over MCP, and the guide notes the folder creation. Check `extract_frame` and `extract_all` for the same missing-folder failure while there.\n\n**Done, 2026-10-20** (branch wb-13-mcp-extract-ping): `extract_entry`, `extract_frame`, `export_frames_json`, `extract_all` and `screenshot` create missing folders (`Integration/DestPath.cs`) and refuse invalid, relative or folder-shaped destinations; refused calls create nothing. `extract_entry`'s schema already listed `path` and `destFile` as required; the descriptions now say so. Review PASS (two low findings fixed and re-reviewed); verified over MCP 7 of 7 checks.\n"
 }
