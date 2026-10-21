@@ -8,7 +8,7 @@ the user can see them. **Chat is still where a finding is reported; the ticket i
 `tickets` project skill (`.claude/skills/tickets/SKILL.md`) is the procedure for reading, filing, updating and
 closing; this doc holds the rules it follows. Where they differ, this doc wins.
 
-Ticket system version: **1.2.2** (Ticket Master's release, taken whole; WB-0016). Our section numbers predate the
+Ticket system version: **1.3.0** (Ticket Master's release, taken whole; WB-0035). Our section numbers predate the
 release template and are ours to keep: its sect. 5a is our sect. 6, its sect. 6 our sect. 7, its sect. 7 our
 sect. 8. The skill names the sections it relies on, and its Settings "Rules doc" row maps each name to our number.
 
@@ -22,9 +22,11 @@ itself: Ticket Master - 8. what is not built
 |---|---|
 | `.claude/tickets/WB-NNNN.json` | one ticket per file, named after its id |
 | `.claude/tickets/config.json` | the per-project settings (below): the CLI and viewer read everything project-specific from it, so the code is the same in every project |
-| `.claude/tickets/tags.json` | every tag: name -> `{ "color": "#rrggbb", "description": "..." }` |
+| `.claude/tickets/tags.json` | the tag store: every tag, numbered, with its name, colour and description (section 3) |
+| `.claude/tickets/tags.json.lock` | present only while `author.py` changes the tag store (section 3); git-ignored |
 | `.claude/tickets/ticket.schema.json` | the JSON Schema every ticket must satisfy - the one spec for the fields |
 | `src/tools/tickets/tickets.py` | the CLI: the only way tickets are created and edited |
+| `src/tools/tickets/author.py` | the authoring tool for agents: the tag store, the tag groups, drafts and new tickets (section 3). It writes through `tickets.py` |
 | `src/tools/tickets/serve.py` | the read-only viewer service (section 4) |
 | `src/tools/tickets/{index.html,app.js,style.css,manifest.webmanifest,icons/}` | the viewer page; no build step. `index.html` and `manifest.webmanifest` are templates `serve.py` fills from `config.json`; never hand-edit them |
 | `src/tools/tickets/make_icons.py` | bakes the three icons from `icon_text` on `icon_color` (stdlib only) |
@@ -48,6 +50,7 @@ visible changed in the upgrade:
 | `icon_text` | absent: `WB` | `id_prefix` without the hyphen, first 3 characters |
 | `icon_color` | absent: `#007acc` (the icons' background, `#rrggbb`; a bad value stops the CLI, the viewer and `make_icons.py` with an error naming the key) | `#007acc` (Visual Studio blue) |
 | `tool_dir` | absent (the tool folder, relative to the repo root; the optional hooks guard it and Ticket Master's `release.py identify` compares it) | the hooks: `tools/tickets`, then `src/tools/tickets`; `identify`: `src/tools/tickets`, then `tools/tickets` |
+| `tag_groups` | absent: we set no groups (the tags every ticket must carry, as a list of `{"name", "tags": [tag names], "min", "max"}`; section 3) | no groups |
 
 Files are UTF-8, pretty-printed (2 spaces), LF, in a fixed field order - the CLI writes them that way, so
 every ticket diffs alike. They are tracked in git like any doc.
@@ -62,7 +65,7 @@ every ticket diffs alike. They are tracked in git like any doc.
 | `id` | `WB-` + four or more digits; the file name |
 | `summary` | one line (max 200) saying what is wrong or wanted; a line break is refused |
 | `body` | GitHub-flavoured markdown (tables, task lists, fenced code, links, images): the finding, the **measured facts**, the ask, and "done when". Cite code by function or `file:line (as of <date>)`. A peer board's ticket is cited here, by id and absolute JSON path (section 6) |
-| `tags` | names from `tags.json`; add a tag there first (with a colour readable on both themes). Names are lowercase |
+| `tags` | ids from the tag store, `tags.json`, e.g. `[1, 4]`. You give and read them by name: the CLI and `author.py` store the id. Add a tag first with `author.py tags add` (with a colour readable on both themes). The tag groups say which a ticket must carry (section 3; we set none). We use no tag for an issue a peer sends; `upstream` marks our ticket about an hba-lib fault (section 6) |
 | `status` | `open` / `in_progress` / `in_review` / `blocked` / `done` / `wont_do`. The viewer shows `open` as a gray **TODO** and `in_review` as **In review**; the stored values stay as written. `in_review` counts as active |
 | `severity` | `critical` (loses work or data, or blocks everyone) / `high` (blocks a test or gives false evidence) / `medium` (wrong behaviour with a workaround) / `low` (cleanup, cosmetics, questions) |
 | `owner_area` | the team area that writes the fix (below) |
@@ -111,18 +114,83 @@ tracker (Ticket Master's `ADOPTING.md`, "Migrating from another tracker"), not f
 - `new` takes the next free id; `--body-file -` reads the body from stdin. Defaults: `--status open`,
   `--target next`. It creates the file exclusively and never overwrites: if another writer takes the id
   first, it moves to the next one, so **read the id from its `created <id>` line**, never predict it.
+  `author.py new` prints the same line (`--json` gives it as `id`); never use `draft`'s preview.
 - `set` writes a temp file and replaces the ticket in one step (`.claude/tickets/*.tmp`, gitignored).
 - Adding findings or results is `--append-body-file`, never a rewrite of what is there.
 - `set` changes only what is passed; `--tags` replaces the list, `--add-tag` / `--remove-tag` edit it,
-  `--link-*` append. It refuses to write a ticket that would fail validation (unknown tag, dangling link,
-  bad value) and leaves the file untouched.
+  `--link-*` append. It refuses to write a ticket that would fail validation (unknown tag, a broken tag group,
+  dangling link, bad value) and leaves the file untouched. Since it checks the changed ticket, it can repair one
+  (a summary too long, a missing field). It refuses up front only a ticket it cannot work on (another id in the
+  file, `tags` or a `links` entry not a list, `links` not an object): `ERROR <id> cannot be changed with set: ...`.
+- `show` prints an invalid ticket as far as it reads, then `WARNING <id> is invalid (...); run validate`.
 - `list` filters: `--status` (comma list), `--active` (open, in_progress, in_review, blocked), `--severity`,
   `--owner`, `--target`, `--tag` (all must match), `--text` (summary or body).
-- `validate` checks every file against the schema, file name = id, duplicate ids, tags defined in
-  `tags.json`, ticket links that resolve, `updated` not before `created`. It exits 1 on any problem - run it
+- `validate` checks every file against the schema, file name = id, duplicate ids, tags held by the tag store,
+  the tag groups, ticket links that resolve, `updated` not before `created`. It exits 1 on any problem - run it
   after editing tickets, and before a commit that touches `.claude/tickets/`.
 - The body file lives in the author's scratch (`.claude/scratch/<role>/<task>/`), never among the tickets, and
-  is deleted after use; `--body-file -` needs no file at all.
+  is deleted after use; `--body-file -` needs no file at all. A body file that cannot be read stops the command
+  with one `ERROR` line naming it.
+- Options are written in full: an abbreviation such as `--body` is a usage error.
+
+### Tags, tag groups and `author.py`
+
+**The tag store**, `.claude/tickets/tags.json`, numbers the tags:
+
+```
+{ "format": 2, "next_id": 10,
+  "tags": { "1": { "name": "bug", "color": "#e5484d", "description": "Behaves wrongly." } } }
+```
+
+Ids are given in order from `next_id` and never reused or renumbered. A name is unique, lowercase letters,
+digits and `_`, with at least one letter or `_`. A ticket stores ids; everyone reads and types names. Renaming a
+tag changes only the store.
+
+**Tag groups**, in `config.json`, say how many tags of a set every ticket must carry. They are written with tag
+names. `min` defaults to 0 and `max` to `null` (any number). We set none; the format, as an example:
+
+```
+"tag_groups": [ { "name": "type", "tags": ["bug", "cleanup", "docs"], "min": 1, "max": 1 } ]
+```
+
+`new`, `set`, `import` and `author.py new` refuse a ticket that breaks a group, and `validate` fails it. A
+ticket that breaks one cannot change at all until its tags are fixed, in the same call:
+`set <id> --status in_progress --add-tag bug`. A group naming a tag the store lacks is a config error, and every
+writer refuses until it is fixed.
+
+**`author.py`** is the agents' authoring tool: flags and JSON, never a prompt. `--json` prints one JSON object
+(`{"ok": true, ...}` or `{"ok": false, "errors": [...]}`). Exit 0 is done; 1 is refused. A refusal writes nothing,
+except a `--convert-all` that stops part-way, which says how many tickets it converted; run it again.
+
+```
+python src/tools/tickets/author.py tags [--unused] [--group <g>]      the store: id, name, tickets using it, groups
+python src/tools/tickets/author.py tags add <name> --color "#rrggbb" --description "..."
+python src/tools/tickets/author.py tags rename <old name or id> <new name>
+python src/tools/tickets/author.py rules                               the tag groups, as rules
+python src/tools/tickets/author.py draft <the flags of tickets.py new>  the ticket new would write, or its problems
+python src/tools/tickets/author.py draft --from-json <file, or - for stdin>
+python src/tools/tickets/author.py new <the same input as draft>        writes it; prints created <id> - <summary>
+```
+
+- **File through `draft`, then `new`.** `draft` writes nothing. Field problems come first; the tags and the tag
+  groups are checked once the fields pass, so a missing group, such as
+  `tag group type: pick exactly 1 of bug, cleanup, docs (has none)`, may show only on the next `draft`.
+- **`--from-json`** takes one JSON object with the keys of an `import` record: `summary`, `severity`, `owner`,
+  `author`, and optionally `status`, `target`, `tags` (names), `body` and `links`. `new` sets `id`, `created` and
+  `updated`.
+- **Quote a colour:** unquoted, `#` starts a comment in the shell. After `tags rename`, a tag group in
+  `config.json` that names the old name must be changed by hand; the command warns.
+- **`tags rename` waits for the conversion.** It refuses, writing nothing, while any ticket still carries the old
+  name as text, because that ticket would lose the tag: run `author.py --convert-all` first, then rename. It also
+  refuses while an unconverted ticket carries the new name as text that `tags.json` lacks, and while any ticket
+  file doesn't read, since it can't be checked (`tickets.py validate` names those files).
+- **The lock.** `tags add`, `tags rename`, `tags --probe` and a real `--convert` / `--convert-all` hold
+  `.claude/tickets/tags.json.lock` (git-ignored) while they work. One that waits 30 s refuses with an `ERROR`
+  naming the file. If no `tickets.py` or `author.py` is running, one was killed while it held the lock: delete
+  the file. Nothing deletes it automatically.
+- **Moving a 1.2 store** (`tags.json` a name map, tickets holding names) is `author.py tags --probe`, then
+  `author.py --convert-all`, each first with `--dry-run`. Ticket Master's `docs/UPGRADING.md` sect. 7 (its own
+  numbering, not this doc's) has the steps; ours is already moved (WB-0035).
 
 ## 4. The viewer
 
@@ -167,7 +235,8 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
   Never change firewall settings from a script or agent. Use `--local-only` for tests so no prompt appears.
 - **Read-only.** GET only (everything else is 405). The whole site is a fixed route table: `/`, the page files,
   the three icons, `/lib/marked.min.js`, `/lib/purify.min.js` (served from `src/tools/tickets/lib/`),
-  `/api/tickets` (every ticket plus the tags, read fresh from disk per request, `Cache-Control: no-store`),
+  `/api/tickets` (every ticket, the tag store keyed by id, its `tag_format`, the `tag_groups` and any `problems`,
+  read fresh from disk per request, `Cache-Control: no-store`),
   `/api/events` (the live stream below) and `/api/health`. Anything else is 404 - no directory listing and no
   path traversal (a path is matched exactly, never joined). It sends a Content-Security-Policy allowing scripts
   only from itself. Ticket bodies are sanitised to HTML only: scripts, SVG and MathML are stripped.

@@ -1,0 +1,20 @@
+{
+  "id": "WB-0035",
+  "summary": "Upgrade the ticket system to 1.3.0 (Ticket Master release, needs a migration)",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "project",
+  "target_patch": "next",
+  "tags": [
+    15
+  ],
+  "author": "pm",
+  "created": "2026-10-21T15:13:35Z",
+  "updated": "2026-10-21T15:19:56Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Requested by Ticket Master (local_d3af4ea8-20ec-4c0d-b275-3d2afa3f4150) on 2026-10-21 via cross-session message: ticket system 1.3.0 is released (tag tickets-v1.3.0). Minor release with a migration.\n\n**Get it:** `python C:\\Users\\ShadowEvil\\source\\master-ticket-site\\ticket-system\\tools\\release.py export 1.3.0 <project>\\.claude\\scratch\\<role>\\<task>\\ts`. Changelog `ts\\CHANGELOG.md` [1.3.0]; guide `ts\\docs\\upgrading\\1.2.x-to-1.3.0.md` (UPGRADING.md sect. 7), to be followed literally.\n\n**Changed files since 1.2.2:** tickets.py, author.py (new), serve.py, app.js, style.css (never copy icons/).\n\n**Steps (as sent):** 1 back up incl. the whole .claude/tickets/, stop the viewer; 2 copy the five files, take the schema's tags node; 3 hand-fix any all-digit tag name or integer tag value, then `author.py tags --probe --dry-run`, then `--probe`; 4 `author.py --convert-all --dry-run`, then `--convert-all`; 5 `tickets.py validate`, compare `author.py tags` counts before and after; 6 optional tag_groups; 7 take the rules doc and the 1.3.0 skill with our Settings rows, after review; 8 restart the viewer, add `.claude/tickets/tags.json.lock` to .gitignore, commit; 9 hooks changed (sect. 6, --scratch) if we run them; 10 tell Ticket Master our version.\n\n**Ships:** B49 numbered tag store, author.py, tag groups; B50 ERROR lines, no abbreviated options; B42/B45 hardened abort-interrupted, no in-place set; B46 viewer ignores .tmp; B43 keep icons; B44 take the id from new's output (our report); B47 split docs; B48 project-local scratch; a 9-digit cap on ticket numbers.\n\n**Held:** the user said on 2026-10-20 \"Leave the ticket system alone for now.\" The upgrade waits for the user's go-ahead, although CLAUDE.md otherwise counts applying a Ticket Master update as authorized work.\n\n**Done, 2026-10-21** (branch wb-15-ticket-system-1.3.0): followed `docs/upgrading/1.2.x-to-1.3.0.md` steps 1-13 (step 10, tag groups, skipped as optional; step 14 n/a, the optional ticket hooks are not installed). Evidence: `validate` OK with no warning (35 tickets); `--convert-all` 35 of 35 (92 values), a second run 0; `tags --probe` again: nothing to add; per-tag counts identical before/after; viewer `tag_format: 2`, no problems; `release.py identify`: 1.3.0, 15 of 15 product files match, skill settings-only; read-only review of the staged skill and rules doc PASS. Ticket Master is told the version after the merge.\n"
+}

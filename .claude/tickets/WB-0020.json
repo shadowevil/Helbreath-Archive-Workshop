@@ -6,9 +6,9 @@
   "owner_area": "ui",
   "target_patch": "next",
   "tags": [
-    "archive",
-    "frames",
-    "bug"
+    2,
+    9,
+    5
   ],
   "author": "ui",
   "created": "2026-10-01T04:18:32Z",

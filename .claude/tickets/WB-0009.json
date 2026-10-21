@@ -6,9 +6,9 @@
   "owner_area": "project",
   "target_patch": "backlog",
   "tags": [
-    "tooling",
-    "perf",
-    "bug"
+    15,
+    12,
+    5
   ],
   "author": "pm",
   "created": "2026-09-30T17:48:06Z",

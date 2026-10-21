@@ -1,20 +1,96 @@
 {
-  "animation": { "color": "#ce9178", "description": "Animation playback, frame timing and onion-skin." },
-  "archive": { "color": "#d7ba7d", "description": "Opening, reading and writing .hba archives and their entries." },
-  "audio": { "color": "#b5cea8", "description": "Sound and audio entry playback." },
-  "automation": { "color": "#4ec9b0", "description": "MCP/automation surface: src/Hba.Workbench/Integration and Automation, MainWindow.Automation.cs." },
-  "bug": { "color": "#f14c4c", "description": "Behaves wrongly; not a design question." },
-  "build": { "color": "#808080", "description": "Solution, project files, build and packaging." },
-  "docs": { "color": "#9cdcfe", "description": "A doc is wrong, stale or missing." },
-  "feature": { "color": "#89d185", "description": "New capability the user would notice." },
-  "frames": { "color": "#4fc1ff", "description": "Frame editing: crop, move, add, delete, bounding boxes." },
-  "json_editor": { "color": "#dcdcaa", "description": "The JSON/text entry editor." },
-  "mcp": { "color": "#c586c0", "description": "The hba-workbench MCP server and its tools (hba-workbench-mcp.md)." },
-  "perf": { "color": "#cca700", "description": "Timing, hitches, memory, LOD rendering cost." },
-  "pivots": { "color": "#3794ff", "description": "Pivot authoring and display." },
-  "save": { "color": "#f48771", "description": "The save path: writing archives back safely." },
-  "tooling": { "color": "#75beff", "description": "Scripts and tools under src/tools." },
-  "ui": { "color": "#e2a0ff", "description": "Views, dialogs, canvas, layout." },
-  "upstream": { "color": "#b180d7", "description": "hba-lib (Hba.Core) changes the Workbench depends on." },
-  "workflow": { "color": "#a8a8a8", "description": "Team workflow, agent briefs, ticket and changelog process." }
+  "format": 2,
+  "next_id": 19,
+  "tags": {
+    "1": {
+      "name": "animation",
+      "color": "#ce9178",
+      "description": "Animation playback, frame timing and onion-skin."
+    },
+    "2": {
+      "name": "archive",
+      "color": "#d7ba7d",
+      "description": "Opening, reading and writing .hba archives and their entries."
+    },
+    "3": {
+      "name": "audio",
+      "color": "#b5cea8",
+      "description": "Sound and audio entry playback."
+    },
+    "4": {
+      "name": "automation",
+      "color": "#4ec9b0",
+      "description": "MCP/automation surface: src/Hba.Workbench/Integration and Automation, MainWindow.Automation.cs."
+    },
+    "5": {
+      "name": "bug",
+      "color": "#f14c4c",
+      "description": "Behaves wrongly; not a design question."
+    },
+    "6": {
+      "name": "build",
+      "color": "#808080",
+      "description": "Solution, project files, build and packaging."
+    },
+    "7": {
+      "name": "docs",
+      "color": "#9cdcfe",
+      "description": "A doc is wrong, stale or missing."
+    },
+    "8": {
+      "name": "feature",
+      "color": "#89d185",
+      "description": "New capability the user would notice."
+    },
+    "9": {
+      "name": "frames",
+      "color": "#4fc1ff",
+      "description": "Frame editing: crop, move, add, delete, bounding boxes."
+    },
+    "10": {
+      "name": "json_editor",
+      "color": "#dcdcaa",
+      "description": "The JSON/text entry editor."
+    },
+    "11": {
+      "name": "mcp",
+      "color": "#c586c0",
+      "description": "The hba-workbench MCP server and its tools (hba-workbench-mcp.md)."
+    },
+    "12": {
+      "name": "perf",
+      "color": "#cca700",
+      "description": "Timing, hitches, memory, LOD rendering cost."
+    },
+    "13": {
+      "name": "pivots",
+      "color": "#3794ff",
+      "description": "Pivot authoring and display."
+    },
+    "14": {
+      "name": "save",
+      "color": "#f48771",
+      "description": "The save path: writing archives back safely."
+    },
+    "15": {
+      "name": "tooling",
+      "color": "#75beff",
+      "description": "Scripts and tools under src/tools."
+    },
+    "16": {
+      "name": "ui",
+      "color": "#e2a0ff",
+      "description": "Views, dialogs, canvas, layout."
+    },
+    "17": {
+      "name": "upstream",
+      "color": "#b180d7",
+      "description": "hba-lib (Hba.Core) changes the Workbench depends on."
+    },
+    "18": {
+      "name": "workflow",
+      "color": "#a8a8a8",
+      "description": "Team workflow, agent briefs, ticket and changelog process."
+    }
+  }
 }

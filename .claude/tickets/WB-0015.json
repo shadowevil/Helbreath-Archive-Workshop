@@ -6,11 +6,11 @@
   "owner_area": "ui",
   "target_patch": "backlog",
   "tags": [
-    "archive",
-    "save",
-    "feature",
-    "mcp",
-    "upstream"
+    2,
+    14,
+    8,
+    11,
+    17
   ],
   "author": "pm",
   "created": "2026-10-01T00:08:45Z",

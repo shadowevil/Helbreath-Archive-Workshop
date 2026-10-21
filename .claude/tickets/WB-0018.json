@@ -6,10 +6,10 @@
   "owner_area": "ui",
   "target_patch": "next",
   "tags": [
-    "archive",
-    "save",
-    "mcp",
-    "upstream"
+    2,
+    14,
+    11,
+    17
   ],
   "author": "pm",
   "created": "2026-10-01T02:40:03Z",
