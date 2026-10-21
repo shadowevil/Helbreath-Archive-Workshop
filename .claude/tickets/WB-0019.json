@@ -6,8 +6,8 @@
   "owner_area": "ui",
   "target_patch": "next",
   "tags": [
-    "save",
-    "perf"
+    14,
+    12
   ],
   "author": "ui",
   "created": "2026-10-01T04:18:32Z",

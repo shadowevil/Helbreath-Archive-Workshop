@@ -1,14 +1,12 @@
-## Merged feature branches are pruned, and GitHub deletes them on merge
+## The ticket system moves to 1.3.0, with numbered tags
 
 ### Project
 
-**Added**
-- `CLAUDE.md` "Prune the branches we create" (user rule, 2026-10-20) and `team_workflow.md` step 10: after a merge and the `master` catch-up, `git fetch --prune origin` and `git branch -d` the feature branch; the remote holds only `master` and the branch in flight (WB-0034).
-
 **Changed**
-- The GitHub repo setting "Automatically delete head branches" is on (`delete_branch_on_merge: true`, verified via the API), so a merged PR's head branch is deleted by GitHub; no hook is built for the rule (user: "This would avoid the need for a hook").
+- Ticket system 1.2.2 -> 1.3.0 (Ticket Master's release `tickets-v1.3.0`, WB-0035), by its guide `docs/upgrading/1.2.x-to-1.3.0.md`: `tickets.py`, `serve.py`, `app.js` and `style.css` replaced, `author.py` added; icons and `lib/` kept; `release.py identify` reports 15 of 15 product files matching 1.3.0, the skill settings-only.
+- `tags.json` is a numbered tag store (format 2, 18 tags, `next_id` 19) and all 35 tickets hold tag ids (92 values converted by `author.py --convert-all`); per-tag ticket counts are identical before and after, and `validate` passes with no warning.
+- `ticket.schema.json` takes the release's `properties.tags` node only (ids or names); our enums and formatting are unchanged.
+- `.claude/docs/tickets.md` takes the 1.3.0 rows and the "Tags, tag groups and `author.py`" subsection into sects. 1-4, keeping our section numbers and sects. 5-8; the `tickets` skill is the 1.3.0 skill with our Settings rows (reviewed read-only before install).
+- `.gitignore` ignores `.claude/tickets/tags.json.lock`.
 
-**Removed**
-- Seven merged remote branches (`wb-07` to `wb-13`) and thirteen merged local ones (`wb-01` to `wb-13`).
-
-Summary: Project only: the branch-pruning rule is recorded, the repo deletes merged head branches itself, and the old merged branches are gone. (2026-10-20)
+Summary: Project only: the ticket tool, store, schema, rules doc and skill are on ticket system 1.3.0, with every ticket's tags converted to ids and no tag lost. (2026-10-21)

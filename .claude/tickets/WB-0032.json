@@ -6,9 +6,9 @@
   "owner_area": "project",
   "target_patch": "next",
   "tags": [
-    "workflow",
-    "docs",
-    "tooling"
+    18,
+    7,
+    15
   ],
   "author": "pm",
   "created": "2026-10-20T21:02:28Z",

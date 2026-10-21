@@ -6,9 +6,9 @@
   "owner_area": "automation",
   "target_patch": "next",
   "tags": [
-    "mcp",
-    "bug",
-    "automation"
+    11,
+    5,
+    4
   ],
   "author": "test",
   "created": "2026-10-01T04:30:11Z",
