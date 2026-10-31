@@ -17,6 +17,8 @@ namespace Hba.Workbench;
 
 public partial class MainWindow
 {
+    // --- opening archives ------------------------------------------------------------
+
     // Opens archives passed on the command line (file association / "exe path.hba ..."). Returns at
     // once: the opens run in the background (_argsOpen), and OnWindowOpened waits for them before it
     // asks for any keyfile they need.
@@ -137,82 +139,8 @@ public partial class MainWindow
 
     // Why the last LoadArchiveAsync failed, for the interactive open paths that answer a key problem
     // with a keyfile prompt. LoadArchiveAsync itself never shows UI; it sets this (as it finishes) and
-    // leaves the text in StatusText.
-    private enum OpenFailure { Other, NeedsKey, WrongKey }
+    // leaves the text in StatusText. (OpenFailure and OpenAttempt are ArchiveOpener's.)
     private OpenFailure _openFailure;
-
-    // Reads the file's header (not the archive) and reports whether it names an encryption algorithm,
-    // the same test Archive.Open applies. Lets "encrypted, no key" be told apart without the library's
-    // exception text. An unreadable or non-archive file returns false: the open reports its own error.
-    private static bool HeaderSaysEncrypted(string path)
-    {
-        try
-        {
-            using var fs = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read,
-                System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete);
-            var head = new byte[Format.HeaderSize];
-            fs.ReadExactly(head);
-            for (int i = 0; i < Format.Magic.Length; i++)
-            {
-                if (head[i] != Format.Magic[i])
-                {
-                    return false;
-                }
-            }
-            // magic(4) version(2) flags(2) uuid(16), then the encryption algorithm as a little-endian u32
-            return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(24)) != (uint)EncryptionAlgo.None;
-        }
-        catch (System.Exception)
-        {
-            return false;
-        }
-    }
-
-    private static bool IsAuthFailure(System.Exception ex)
-    {
-        for (var e = ex; e is not null; e = e.InnerException!)
-        {
-            if (e is System.IO.InvalidDataException && e.Message.Contains("decrypt/authentication failed"))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // Interim wrong-key check (hba-lib has no key-check tag yet, upstream HBA-0054): Archive.Open
-    // accepts any 32-byte key, and a wrong one only fails when an entry is read. Reads the smallest
-    // few encrypted entries; returns how many were probed when ALL of them failed authentication
-    // (a wrong key), else 0. One failing entry among readable ones is a damaged entry, not a wrong key.
-    private static int ProbeKey(Archive archive)
-    {
-        var probes = archive.EntriesUnsorted()
-            .Where(e => (e.OnDiskFlags & Format.EntryFlagEncrypted) != 0 && !e.IsMaterialized)
-            .OrderBy(e => e.StoredSize)
-            .Take(3)
-            .ToList();
-        if (probes.Count == 0)
-        {
-            return 0;
-        }
-        int failed = 0;
-        foreach (var e in probes)
-        {
-            try
-            {
-                _ = e.Raw;
-                e.Unload(); // residency stays as it was
-            }
-            catch (System.Exception ex)
-            {
-                if (IsAuthFailure(ex))
-                {
-                    failed++;
-                }
-            }
-        }
-        return failed == probes.Count ? probes.Count : 0;
-    }
 
     // Opens run one at a time (a SemaphoreSlim, so a queued open waits without blocking the UI):
     // File > Open, the command line, a forwarded hand-off, the key prompt, a reload and MCP opens all
@@ -220,11 +148,6 @@ public partial class MainWindow
     // updates, and _openFailure always describes the open that just finished.
     private readonly System.Threading.SemaphoreSlim _openGate = new(1, 1);
     private bool _windowClosed; // the window has closed: an open still in flight lets its archive go
-
-    // What the off-thread half of an open produced: the archive that opened (null on failure), the
-    // key and store entry that opened it, its clean fingerprint, and on failure why, for StatusText.
-    private sealed record OpenAttempt(
-        Archive? Archive, byte[] Key, StoredKey? Stored, byte[]? CleanHash, OpenFailure Failure, string? Error);
 
     // Opens an archive and ADDS it to the tree as a new root (refreshing it if already open).
     // Returns true on success; on failure the reason is left in StatusText (and _openFailure says
@@ -312,7 +235,7 @@ public partial class MainWindow
         OpenAttempt attempt;
         try
         {
-            attempt = await System.Threading.Tasks.Task.Run(() => OpenOffThread(path, name, onlyKey is not null, keys));
+            attempt = await System.Threading.Tasks.Task.Run(() => ArchiveOpener.Open(path, name, onlyKey is not null, keys));
         }
         catch (System.Exception ex)
         {
@@ -414,82 +337,6 @@ public partial class MainWindow
         {
             archive.Dispose(); // opened but never added to the workspace: do not leave its files held
             return Done(false, OpenFailure.Other, $"Could not open: {ex.Message}");
-        }
-    }
-
-    // The off-thread half of an open: reads the header, opens the archive with each candidate key in
-    // turn, probes an encrypted one for a wrong key, and fingerprints the one that opens. Touches no
-    // UI or window state (`keys` is a copy of the store taken on the UI thread). An archive it refuses
-    // is disposed here; one it returns belongs to the caller.
-    private static OpenAttempt OpenOffThread(
-        string path, string name, bool keyGiven, List<(byte[] Bytes, StoredKey? Stored)> keys)
-    {
-        Archive? archive = null;
-        try
-        {
-            // The keys to try. An unencrypted archive needs none (its one attempt passes an empty key).
-            List<(byte[] Bytes, StoredKey? Stored)> candidates;
-            if (keyGiven)
-            {
-                candidates = keys;
-            }
-            else if (HeaderSaysEncrypted(path))
-            {
-                candidates = keys;
-                if (candidates.Count == 0)
-                {
-                    return new OpenAttempt(null, System.Array.Empty<byte>(), null, null, OpenFailure.NeedsKey,
-                        $"{name} is encrypted: a 32-byte keyfile is required to open it.");
-                }
-            }
-            else
-            {
-                candidates = new List<(byte[] Bytes, StoredKey? Stored)> { (System.Array.Empty<byte>(), null) };
-            }
-
-            byte[] usedKey = System.Array.Empty<byte>();
-            StoredKey? usedStored = null;
-            string wrongKeyText = $"Wrong key for {name}: its dictionary failed to decrypt.";
-            foreach (var (bytes, stored) in candidates)
-            {
-                Archive candidate;
-                try
-                {
-                    candidate = Archive.Open(path, bytes);
-                }
-                catch (System.IO.InvalidDataException ex) when (IsAuthFailure(ex))
-                {
-                    // Only an encrypted dictionary is read (and so can fail) inside Open itself.
-                    wrongKeyText = $"Wrong key for {name}: its dictionary failed to decrypt.";
-                    continue;
-                }
-                if (candidate.Encryption != EncryptionAlgo.None && ProbeKey(candidate) is var probed and > 0)
-                {
-                    candidate.Dispose(); // opened but refused: do not leave its files held
-                    wrongKeyText = $"Wrong key for {name}: its {probed} smallest encrypted entries all failed to decrypt.";
-                    continue;
-                }
-                archive = candidate;
-                usedKey = bytes;
-                usedStored = stored;
-                break;
-            }
-            if (archive is null)
-            {
-                return new OpenAttempt(null, System.Array.Empty<byte>(), null, null, OpenFailure.WrongKey, wrongKeyText);
-            }
-            // An unencrypted archive keeps an empty key and no store id, whatever key was offered.
-            if (archive.Encryption == EncryptionAlgo.None)
-            {
-                usedKey = System.Array.Empty<byte>();
-                usedStored = null;
-            }
-            return new OpenAttempt(archive, usedKey, usedStored, ComputeStateHash(archive), OpenFailure.Other, null);
-        }
-        catch (System.Exception ex)
-        {
-            archive?.Dispose(); // opened but never handed back: do not leave its files held
-            return new OpenAttempt(null, System.Array.Empty<byte>(), null, null, OpenFailure.Other, $"Could not open: {ex.Message}");
         }
     }
 

@@ -79,7 +79,7 @@ settings pane (that pane is for remote/OAuth connectors); project MCP servers su
 |------|------------------|
 | **Off** | Server stopped. |
 | **Observe** | Read + navigate + screenshots (20 tools). No content changes, no disk writes. |
-| **Full** | Everything, incl. edit/save/delete/extract (46 tools). |
+| **Full** | Everything, incl. edit/save/delete/extract (48 tools). |
 
 Mutation tools are **hidden and refused** in Observe (`tools/list` shows only what the current mode
 allows; calling a higher-mode tool returns a JSON-RPC error). Check the mode with `ping` or

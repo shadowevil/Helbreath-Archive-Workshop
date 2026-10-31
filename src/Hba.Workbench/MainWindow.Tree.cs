@@ -17,6 +17,8 @@ namespace Hba.Workbench;
 
 public partial class MainWindow
 {
+    // --- explorer tree ---------------------------------------------------------------
+
     private void OnTreeTapped(object? sender, TappedEventArgs e)
     {
         Visual? current = e.Source as Visual;
@@ -129,135 +131,22 @@ public partial class MainWindow
         return null;
     }
 
-    // --- assets / archive ------------------------------------------------------------
+    // --- tree icons and build (ArchiveTree) ------------------------------------------
 
     private static Bitmap LoadAsset(string file) =>
         new(AssetLoader.Open(new System.Uri($"avares://helbreath_archive_workbench/Assets/{file}")));
 
-    private Bitmap IconFor(Entry entry)
-    {
-        if (entry.Type == EntryType.Data && IsFontPath(entry.Path))
-        {
-            return _fontIcon;
-        }
-        return entry.Type switch
-        {
-            EntryType.Image or EntryType.Spritesheet => _imageIcon,
-            EntryType.Audio => _soundIcon,
-            _ => _jsonIcon,
-        };
-    }
+    // The tree itself is built by ArchiveTree; these keep the window's call sites as they were.
+    private Bitmap IconFor(Entry entry) => ArchiveTree.IconFor(entry, _treeIcons)!;
 
-    private static bool IsFontPath(string path) =>
-        path.EndsWith(".ttf", System.StringComparison.OrdinalIgnoreCase) ||
-        path.EndsWith(".otf", System.StringComparison.OrdinalIgnoreCase);
+    private static bool IsFontPath(string path) => ArchiveTree.IsFontPath(path);
 
-    private void BuildInto(ObservableCollection<TreeNode> level0, OpenArchive owner)
-    {
-        // Synthesized manifest listing as the first node (the "physical tree").
-        level0.Add(new TreeNode { Name = "manifest", FullPath = "", Owner = owner, IsManifest = true, Icon = _jsonIcon });
+    private void BuildInto(ObservableCollection<TreeNode> level0, OpenArchive owner) =>
+        ArchiveTree.BuildInto(level0, owner, _treeIcons);
 
-        foreach (var entry in owner.Archive.Entries())
-        {
-            var parts = entry.Path.Split('/');
-            var level = level0;
-            var cur = "";
-            for (int i = 0; i < parts.Length; i++)
-            {
-                cur = cur.Length == 0 ? parts[i] : cur + "/" + parts[i];
-                bool leaf = i == parts.Length - 1;
-                if (leaf)
-                {
-                    var leafNode = new TreeNode { Name = parts[i], FullPath = cur, Entry = entry, Icon = IconFor(entry), Owner = owner };
-                    if (entry.Type == EntryType.Spritesheet && entry.Sheet is { Frames.Count: > 0 })
-                    {
-                        AttachLazyFrames(leafNode, entry, owner);
-                    }
-                    level.Add(leafNode);
-                }
-                else
-                {
-                    var folder = level.FirstOrDefault(n => n.IsFolder && !n.IsManifest && n.Name == parts[i]);
-                    if (folder is null)
-                    {
-                        folder = new TreeNode { Name = parts[i], FullPath = cur, Owner = owner };
-                        level.Add(folder);
-                    }
-                    level = folder.Children;
-                }
-            }
-        }
-    }
+    private void RefreshRoot(OpenArchive owner) => ArchiveTree.Rebuild(owner, _treeIcons);
 
-    // Adds a placeholder child so a spritesheet node shows a chevron; the real per-frame
-    // nodes are built the first time it is expanded (keeps huge archives fast to load).
-    private void AttachLazyFrames(TreeNode sheetNode, Entry entry, OpenArchive owner)
-    {
-        sheetNode.Children.Add(new TreeNode { Name = "", Owner = owner });
-        sheetNode.PropertyChanged += (_, e) =>
-        {
-            if (e.PropertyName != nameof(TreeNode.IsExpanded) || !sheetNode.IsExpanded)
-            {
-                return;
-            }
-            if (sheetNode.Children.Count == 1 && sheetNode.Children[0].Name.Length == 0)
-            {
-                sheetNode.Children.Clear();
-                var frames = entry.Sheet!.Frames;
-                for (int fi = 0; fi < frames.Count; fi++)
-                {
-                    sheetNode.Children.Add(new TreeNode
-                    {
-                        Name = $"frame {fi:D2}",
-                        FullPath = $"{sheetNode.FullPath}#{fi}",
-                        Entry = entry,
-                        Owner = owner,
-                        FrameIndex = fi,
-                        Icon = _imageIcon,
-                    });
-                }
-            }
-        };
-    }
-
-    private void RefreshRoot(OpenArchive owner)
-    {
-        // Preserve which folders were expanded (by path) so a structural edit doesn't collapse
-        // the whole tree.
-        var expanded = new HashSet<string>();
-        CollectExpanded(owner.Root, expanded);
-        bool rootExpanded = owner.Root.IsExpanded;
-
-        owner.Root.Children.Clear();
-        BuildInto(owner.Root.Children, owner);
-
-        owner.Root.IsExpanded = rootExpanded;
-        RestoreExpanded(owner.Root, expanded);
-    }
-
-    private static void CollectExpanded(TreeNode node, HashSet<string> set)
-    {
-        foreach (var c in node.Children)
-        {
-            if (c.IsExpanded && c.FullPath.Length > 0)
-            {
-                set.Add(c.FullPath);
-            }
-            CollectExpanded(c, set);
-        }
-    }
-
-    private static void RestoreExpanded(TreeNode node, HashSet<string> set)
-    {
-        foreach (var c in node.Children)
-        {
-            if (c.FullPath.Length > 0 && set.Contains(c.FullPath))
-            {
-                c.IsExpanded = true;
-            }
-            RestoreExpanded(c, set);
-        }
-    }
+    // --- reveal an entry by path -----------------------------------------------------
 
     // Selects an entry's node in the explorer, expanding its folders so it is on screen - a tree
     // click by path. Returns (ok, message).
