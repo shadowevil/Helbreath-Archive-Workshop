@@ -1,0 +1,391 @@
+using System.Collections.Generic;
+using System.Collections.ObjectModel;
+using System.Linq;
+using System.Text;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Markup.Xaml.MarkupExtensions;
+using Avalonia.Media;
+using Avalonia.Media.Imaging;
+using Avalonia.Platform;
+using Avalonia.Platform.Storage;
+using Avalonia.Styling;
+using Hba.Core;
+
+namespace Hba.Workbench;
+
+public partial class MainWindow
+{
+    // --- CRUD handlers ---------------------------------------------------------------
+
+    // An image / spritesheet entry whose decoded payload is exactly w*h*4 RGBA bytes can be
+    // re-encoded to a real image file on extract; anything else is written as raw bytes.
+    private static bool IsExtractableImage(Entry entry, out int width, out int height)
+    {
+        width = entry.Type == EntryType.Spritesheet ? entry.Sheet?.SheetW ?? 0
+              : entry.Type == EntryType.Image ? entry.Image?.Width ?? 0 : 0;
+        height = entry.Type == EntryType.Spritesheet ? entry.Sheet?.SheetH ?? 0
+               : entry.Type == EntryType.Image ? entry.Image?.Height ?? 0 : 0;
+        return width > 0 && height > 0 && (long)entry.RawSize == (long)width * height * 4;
+    }
+
+    private async void ExtractEntry(TreeNode node)
+    {
+        if (node.Entry is not { } entry)
+        {
+            return;
+        }
+
+        if (IsExtractableImage(entry, out int w, out int h))
+        {
+            // Offer the transparency-preserving formats; the picked extension decides encoding.
+            string baseName = node.Name;
+            int dot = baseName.LastIndexOf('.');
+            if (dot > 0) baseName = baseName[..dot];
+            var choices = new System.Collections.Generic.List<FilePickerFileType>
+            {
+                new("PNG image") { Patterns = new[] { "*.png" } },
+                new("WebP image") { Patterns = new[] { "*.webp" } },
+            };
+            string preferred = BitmapUtil.NormalizeImageFormat(_settings.ExtractImageFormat);
+            if (preferred == "webp") { (choices[0], choices[1]) = (choices[1], choices[0]); }
+
+            var imgFile = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+            {
+                Title = "Extract image",
+                SuggestedFileName = $"{baseName}.{preferred}",
+                FileTypeChoices = choices,
+                DefaultExtension = preferred,
+            });
+            if (imgFile is null)
+            {
+                return;
+            }
+            string fmt = imgFile.Path.LocalPath.EndsWith(".webp", System.StringComparison.OrdinalIgnoreCase) ? "webp" : "png";
+            try
+            {
+                byte[] encoded = BitmapUtil.EncodeRgba(entry.Raw, w, h, fmt);
+                await System.IO.File.WriteAllBytesAsync(imgFile.Path.LocalPath, encoded);
+                StatusText.Text = $"Extracted {entry.Path} as {fmt.ToUpperInvariant()}";
+            }
+            catch (System.Exception ex)
+            {
+                StatusText.Text = $"Extract failed: {ex.Message}";
+            }
+            return;
+        }
+
+        var file = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        {
+            Title = "Extract entry",
+            SuggestedFileName = node.Name,
+        });
+        if (file is null)
+        {
+            return;
+        }
+        try
+        {
+            await System.IO.File.WriteAllBytesAsync(file.Path.LocalPath, entry.Raw);
+            StatusText.Text = $"Extracted {entry.Path}";
+        }
+        catch (System.Exception ex)
+        {
+            // A corrupt entry, an archive closed while the picker was up, or an unwritable target.
+            StatusText.Text = $"Extract failed: {ex.Message}";
+        }
+    }
+
+    private async void ExtractFolder(TreeNode node)
+    {
+        if (node.Owner is not { } owner)
+        {
+            return;
+        }
+        var folders = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions
+        {
+            Title = "Extract to folder",
+            AllowMultiple = false,
+        });
+        if (folders.Count == 0)
+        {
+            return;
+        }
+        string outRoot = folders[0].Path.LocalPath;
+        string prefix = node.IsArchiveRoot ? "" : node.FullPath + "/";
+        string imgFmt = BitmapUtil.NormalizeImageFormat(_settings.ExtractImageFormat);
+        int count = 0;
+        int images = 0;
+        try
+        {
+            foreach (var e in owner.Archive.Entries())
+            {
+                if (prefix.Length > 0 && !e.Path.StartsWith(prefix))
+                {
+                    continue;
+                }
+                if (!_open.Contains(owner))
+                {
+                    // Closed (or replaced by a reload) during an await below: its files are
+                    // released, so the remaining payloads can no longer be read.
+                    StatusText.Text = $"Extract stopped after {count} entries: {owner.BaseName} was closed.";
+                    return;
+                }
+                string rel = prefix.Length > 0 ? e.Path.Substring(prefix.Length) : e.Path;
+
+                byte[] bytes;
+                if (IsExtractableImage(e, out int w, out int h))
+                {
+                    // Give images a real extension so the extracted tree is directly viewable.
+                    rel = rel + "." + imgFmt;
+                    bytes = BitmapUtil.EncodeRgba(e.Raw, w, h, imgFmt);
+                    images++;
+                }
+                else
+                {
+                    bytes = e.Raw;
+                }
+
+                string dest = System.IO.Path.Combine(outRoot, rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest)!);
+                await System.IO.File.WriteAllBytesAsync(dest, bytes);
+                e.Unload(); // keep folder extraction of a huge archive from resident-decoding everything
+                count++;
+            }
+        }
+        catch (System.Exception ex)
+        {
+            // A corrupt entry (its payload is hash-checked as it is read) or an unwritable target.
+            StatusText.Text = $"Extract failed after {count} entries: {ex.Message}";
+            return;
+        }
+        StatusText.Text = $"Extracted {count} entries ({images} images as {imgFmt.ToUpperInvariant()}) to {outRoot}";
+    }
+
+    private async void RenameNode(TreeNode node)
+    {
+        if (node.Owner is not { } owner)
+        {
+            return;
+        }
+        string old = node.FullPath;
+        int slash = old.LastIndexOf('/');
+        string parent = slash >= 0 ? old.Substring(0, slash) : "";
+        string current = slash >= 0 ? old.Substring(slash + 1) : old;
+        string? name = await InputDialog.Show(this, "Rename", "New name:", current);
+        if (string.IsNullOrWhiteSpace(name) || name == current)
+        {
+            return;
+        }
+        string newPath = parent.Length == 0 ? name : parent + "/" + name;
+        try
+        {
+            owner.Archive.Move(old, newPath);
+        }
+        catch (System.Exception ex)
+        {
+            StatusText.Text = $"Rename failed: {ex.Message}";
+            return;
+        }
+        AfterStructuralEdit(owner);
+    }
+
+    private async void DeleteNode(TreeNode node)
+    {
+        if (node.Owner is not { } owner)
+        {
+            return;
+        }
+        string what = node.Entry is not null
+            ? $"\"{node.FullPath}\""
+            : $"folder \"{node.FullPath}\" and everything under it";
+        if (!await ConfirmDialog.Ask(this, "Delete", $"Delete {what}?", "Delete"))
+        {
+            return;
+        }
+        if (node.Entry is { } entry)
+        {
+            owner.Archive.Remove(entry.Path);
+        }
+        else
+        {
+            owner.Archive.RemoveWhere(node.FullPath);
+        }
+        TabStrip.IsVisible = false;
+        Breadcrumb.IsVisible = false;
+        AfterStructuralEdit(owner);
+    }
+
+    private static bool IsImagePath(string path) =>
+        path.EndsWith(".png", System.StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".webp", System.StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".bmp", System.StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".jpg", System.StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".jpeg", System.StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".gif", System.StringComparison.OrdinalIgnoreCase);
+
+    // Builds an archive entry from a file's bytes. An image file (by source extension) is decoded to
+    // straight-alpha RGBA and stored as an Image entry, so it renders and can be sliced with Auto
+    // rectangle - matching how .hba stores images (decoded pixels, not the encoded file). Anything
+    // else (or an image that fails to decode) is stored as raw Data. The Path is assigned by the
+    // caller (which uses the resulting Type to decide whether to keep the extension).
+    private static Entry MakeEntry(string sourcePath, byte[] bytes)
+    {
+        if (IsImagePath(sourcePath))
+        {
+            try
+            {
+                var (rgba, w, h) = BitmapUtil.DecodeRgba(bytes);
+                if (w > 0 && h > 0)
+                {
+                    return new Entry
+                    {
+                        Type = EntryType.Image,
+                        Raw = rgba,
+                        Image = new ImageMeta { Width = (ushort)w, Height = (ushort)h, LogicalW = (ushort)w, LogicalH = (ushort)h },
+                    };
+                }
+            }
+            catch
+            {
+                // not a decodable image after all - fall through to raw Data
+            }
+        }
+        return new Entry { Type = EntryType.Data, Raw = bytes };
+    }
+
+    // The stored entry path: an Image entry becomes raw RGBA (no longer a file format), so it is
+    // stored extension-less; anything kept in its own format - data/json, fonts, audio, or an image
+    // that failed to decode and stayed raw Data - keeps its extension (the viewer and game paths
+    // rely on it). Only strips a trailing image extension.
+    private static string NamePathFor(string desiredPath, EntryType type) =>
+        type == EntryType.Image && IsImagePath(desiredPath)
+            ? desiredPath[..desiredPath.LastIndexOf('.')]
+            : desiredPath;
+
+    private async void AddFile(TreeNode node)
+    {
+        if (node.Owner is not { } owner)
+        {
+            return;
+        }
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Add file to archive",
+            AllowMultiple = false,
+        });
+        if (files.Count == 0)
+        {
+            return;
+        }
+        string local = files[0].Path.LocalPath;
+        byte[] bytes = await System.IO.File.ReadAllBytesAsync(local);
+        // Decode up-front so the suggested name reflects whether the file actually became a
+        // format-less Image (extension dropped) or stayed in its own format (extension kept).
+        var entry = MakeEntry(local, bytes);
+        string prefix = node.IsArchiveRoot ? "" : node.FullPath;
+        string baseName = entry.Type == EntryType.Image
+            ? System.IO.Path.GetFileNameWithoutExtension(local)
+            : System.IO.Path.GetFileName(local);
+        string suggested = prefix.Length == 0 ? baseName : prefix + "/" + baseName;
+        string? target = await InputDialog.Show(this, "Add file", "Entry path in archive:", suggested);
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            return;
+        }
+        entry.Path = NamePathFor(target, entry.Type);
+        if (owner.Archive.Contains(entry.Path))
+        {
+            owner.Archive.Remove(entry.Path);
+        }
+        owner.Archive.Add(entry);
+        AfterStructuralEdit(owner);
+        StatusText.Text = entry.Type == EntryType.Image
+            ? $"Added {entry.Path} (image {entry.Image!.Width}x{entry.Image.Height})"
+            : $"Added {entry.Path} ({bytes.Length:N0} bytes)";
+    }
+
+    // Creates a virtual folder node in the tree. Folders are path-derived, so an empty one is
+    // transient - it becomes real once a file is added under it (Add File defaults into it).
+    private async void NewFolder(TreeNode node)
+    {
+        if (node.Owner is not { } owner)
+        {
+            return;
+        }
+        string prefix = node.IsArchiveRoot ? "" : node.FullPath;
+        string? name = await InputDialog.Show(this, "New Folder", "Folder name:", "new_folder");
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+        name = name.Trim().Trim('/');
+        if (name.Length == 0)
+        {
+            return;
+        }
+        if (node.Children.Any(c => c.IsFolder && !c.IsManifest && c.Name == name))
+        {
+            StatusText.Text = "A folder with that name already exists.";
+            return;
+        }
+        string full = prefix.Length == 0 ? name : prefix + "/" + name;
+        node.Children.Add(new TreeNode { Name = name, FullPath = full, Owner = owner });
+        node.IsExpanded = true;
+        StatusText.Text = $"Created folder {full}  (add a file to keep it)";
+    }
+
+    // Replaces an existing entry's content in place (same path). Images/spritesheets decode the
+    // chosen PNG/BMP to RGBA and update dimensions; other types take the raw bytes.
+    private async void ReplaceEntry(TreeNode node)
+    {
+        if (node.Owner is not { } owner || node.Entry is not { } entry)
+        {
+            return;
+        }
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = $"Replace {node.Name}",
+            AllowMultiple = false,
+        });
+        if (files.Count == 0)
+        {
+            return;
+        }
+        try
+        {
+            byte[] bytes = await System.IO.File.ReadAllBytesAsync(files[0].Path.LocalPath);
+            if (entry.Type is EntryType.Image or EntryType.Spritesheet)
+            {
+                var (rgba, w, h) = BitmapUtil.DecodeRgba(bytes);
+                entry.Raw = rgba;
+                if (entry.Type == EntryType.Spritesheet)
+                {
+                    entry.Sheet ??= new SpritesheetMeta();
+                    entry.Sheet.SheetW = (ushort)w;
+                    entry.Sheet.SheetH = (ushort)h;
+                }
+                else
+                {
+                    entry.Image ??= new ImageMeta();
+                    entry.Image.Width = (ushort)w;
+                    entry.Image.Height = (ushort)h;
+                }
+            }
+            else
+            {
+                entry.Raw = bytes;
+            }
+            entry.ContentHash = Hba.Core.Hashing.HashContent(entry.Raw);
+        }
+        catch (System.Exception ex)
+        {
+            StatusText.Text = $"Replace failed: {ex.Message}";
+            return;
+        }
+        MarkDirty(owner);
+        ShowEntry(entry, owner); // refresh the viewer with the new content
+        StatusText.Text = $"Replaced {entry.Path}";
+    }
+}
