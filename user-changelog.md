@@ -1,3 +1,3 @@
-﻿## The Workbench has automated tests
+﻿## The main window's code is split into smaller files
 
-Summary: Behind-the-scenes work only: automated tests now check key handling, output paths and archive round trips; nothing changes in the app. (2026-10-31)
+Summary: Behind-the-scenes work only: the main window's code is reorganised into smaller files; nothing changes in the app. (2026-10-31)

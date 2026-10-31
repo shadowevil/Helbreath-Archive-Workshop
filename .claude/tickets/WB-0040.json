@@ -1,16 +1,16 @@
 {
   "id": "WB-0040",
   "summary": "Split the 3,605-line MainWindow.axaml.cs by concern, no behaviour change",
-  "status": "open",
+  "status": "in_progress",
   "severity": "medium",
   "owner_area": "ui",
-  "target_patch": "backlog",
+  "target_patch": "wb-18",
   "tags": [
     16
   ],
   "author": "pm",
   "created": "2026-10-31T22:18:17Z",
-  "updated": "2026-10-31T22:18:17Z",
+  "updated": "2026-10-31T23:05:30Z",
   "links": {
     "commits": [],
     "files": [
@@ -18,5 +18,5 @@
     ],
     "tickets": []
   },
-  "body": "From an external evaluation the user relayed on 2026-10-31 (\"Almost all the UI logic sits in one 3,600-line window file\"); the user asked for it to be filed and worked.\n\nFound (measured 2026-10-31): `src/Hba.Workbench/MainWindow.axaml.cs` is 3,605 lines; `MainWindow.Automation.cs` (automation's) is 1,087.\n\nAsk: split `MainWindow.axaml.cs` by concern into partial-class files or small collaborators, with no behaviour change. Candidate seams: archive open/close/reload and the key flow; the explorer tree; the entry viewer (`ShowEntry` and the per-type views); entry edits (add / replace / rename / delete / undo); frame and pivot commands; settings/theme. Plan the seams first (read-only proposal to the PM), then split in steps that each build.\n\nContract: the `MainWindow` members that `MainWindow.Automation.cs` calls keep their names and signatures (the `ui` <-> `automation` contract); if one must move, it is agreed first and both sides land together.\n\nOrder: after the off-thread open and the lazy tree, so the split is not done twice; logic the split frees from the window gets tests under the test-project ticket.\n\n**Done when:** no file in the split is over roughly 800 lines, the build has 0 errors and no new warnings, `review` finds no behaviour change, and a `test` regression pass over MCP (open, key prompt, view, edit, save, frames) passes.\n"
+  "body": "From an external evaluation the user relayed on 2026-10-31 (\"Almost all the UI logic sits in one 3,600-line window file\"); the user asked for it to be filed and worked.\n\nFound (measured 2026-10-31): `src/Hba.Workbench/MainWindow.axaml.cs` is 3,605 lines; `MainWindow.Automation.cs` (automation's) is 1,087.\n\nAsk: split `MainWindow.axaml.cs` by concern into partial-class files or small collaborators, with no behaviour change. Candidate seams: archive open/close/reload and the key flow; the explorer tree; the entry viewer (`ShowEntry` and the per-type views); entry edits (add / replace / rename / delete / undo); frame and pivot commands; settings/theme. Plan the seams first (read-only proposal to the PM), then split in steps that each build.\n\nContract: the `MainWindow` members that `MainWindow.Automation.cs` calls keep their names and signatures (the `ui` <-> `automation` contract); if one must move, it is agreed first and both sides land together.\n\nOrder: after the off-thread open and the lazy tree, so the split is not done twice; logic the split frees from the window gets tests under the test-project ticket.\n\n**Done when:** no file in the split is over roughly 800 lines, the build has 0 errors and no new warnings, `review` finds no behaviour change, and a `test` regression pass over MCP (open, key prompt, view, edit, save, frames) passes.\n\n**Part 1 done, 2026-10-31** (branch wb-18-split-mainwindow): steps 1-9 of the ui plan, the verbatim partial-class split. Files (lines, measured): MainWindow.axaml.cs 343, History 151, Connect 223, Frames 545, Pivots 304, EntryOps 391, Viewer 652, Save 493, Open 576, Tree 447 (MainWindow.Automation.cs 1,096, untouched). Build 0/0 after each step, tests 21/21. Review: line conservation exact (3,675 original non-blank lines all present; only 9 x 18 header lines added), no contract change. `test` regression over MCP: all 7 checks verified; filed WB-0043 (doc tool count).\n\n**Part 2, next change set:** steps 10-14, extract window-free classes with tests - ArchiveFingerprint (ComputeStateHash), KeyProbe (incl. a pure Classify), ArchiveTree (BuildInto etc., nullable icons), SheetMath (DetectRectangles etc.), ArchiveOpener (OpenOffThread; OpenAttempt/OpenFailure to internal top-level). Also tidy the three misplaced section banners the review noted (Viewer.cs:97, Tree.cs:38/132/306, Open.cs:549).\n"
 }

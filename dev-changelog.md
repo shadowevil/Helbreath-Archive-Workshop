@@ -1,14 +1,13 @@
-﻿## The Workbench has automated tests
+﻿## The main window's code is split into smaller files
 
-### Project
-
-**Added**
-- `src/Hba.Workbench.Tests`, an xUnit project in `Workshop.sln` run by `dotnet test Workshop.sln` (21 tests, all passing): `KeyStore` (ids never reused, duplicate bytes, key length, default names, fingerprint, copy-on-add, rename/remove, recent-use order, `Changed`), `DestPath` (blank, invalid, relative and trailing-separator refusals with their messages, parent creation) and an Hba.Core smoke set (plain and encrypted save/open round trips, a wrong key failing the payload read, read after `Unload`), with fixtures generated in the test (WB-0039).
-- Ticket WB-0042: adopt hba-lib's `Archive.PeekHeader` and, once HBA-0054 lands, `Archive.VerifyKey` / `WrongKeyException` in place of the hand-rolled header read and wrong-key probe.
+### UI
 
 **Changed**
-- `Hba.Workbench.csproj` gives `InternalsVisibleTo` to `Hba.Workbench.Tests`; `.claude/docs/team_workflow.md` step 6 runs `dotnet test Workshop.sln` at integration.
-- WB-0041 closed: hba-lib's HBA-0056 (`Entry.Raw` never returns null under a concurrent `Unload`) verified at hba-lib f86e470, building with 0 warnings and 0 errors.
-- WB-0038 closed as wont_do on measurement: a 25,000-entry archive opens in 75-100 ms with the eager tree build, flat or nested, and the UI stall does not grow with folder size.
+- `MainWindow.axaml.cs` (3,954 lines) is split by concern into ten partial-class files - the 343-line core plus `MainWindow.History`, `Connect`, `Frames`, `Pivots`, `EntryOps`, `Viewer`, `Save`, `Open` and `Tree` (largest 652 lines) - moved verbatim by a script whose dry run asserted every line lands once with CRLF kept; no member the automation side calls moved or changed (WB-0040, part 1).
 
-Summary: Project only: a test project for the window-free logic and Hba.Core round trips, run at integration; the lazy-tree ticket closed on measured numbers. (2026-10-31)
+### Test
+
+**Added**
+- Regression pass over MCP on the split Debug build: open (plain, encrypted no/wrong/right key), select, edits, save verified three ways, reload, extract, frames JSON round trip, animation, theme, close and quit all passed; filed WB-0043 (the MCP guide's Full tool count says 46, `tools/list` returns 48).
+
+Summary: UI only: `MainWindow` split into partial-class files with no behaviour change, line-conservation checked by review and regression-checked over MCP. (2026-10-31)
