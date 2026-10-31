@@ -1,0 +1,24 @@
+{
+  "id": "WB-0037",
+  "summary": "Open archives and decode entries off the UI thread",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "ui",
+  "target_patch": "wb-16",
+  "tags": [
+    12,
+    2,
+    16
+  ],
+  "author": "pm",
+  "created": "2026-10-31T22:18:16Z",
+  "updated": "2026-10-31T22:45:22Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/MainWindow.axaml.cs:693"
+    ],
+    "tickets": []
+  },
+  "body": "From an external evaluation the user relayed on 2026-10-31 (\"Archive opening and decoding block the UI\"); the user: \"File them, start with the off-thread loading.\"\n\nFound (read, not run): `LoadArchive` (src/Hba.Workbench/MainWindow.axaml.cs:693) is synchronous on the UI thread. It calls `Archive.Open` (line 742), runs the interim wrong-key probe (3 smallest encrypted entries, decrypt + decompress) and builds the tree (`BuildInto`, line 794) all on the dispatcher. Entry decoding in `ShowEntry` (line 1637) is also synchronous. The only off-thread work today is the save (`Task.Run`, lines 1042/1049).\n\nAsk:\n- Open (`Archive.Open` + the key probe + reading the entry table) runs off the UI thread; only the tree/`_open`/`_roots` mutation returns to the dispatcher. The window stays responsive and shows a busy state (status bar text at minimum) while an open is in flight.\n- Entry decoding for the viewer (image / text / audio decode in `ShowEntry`) runs off the UI thread; a newer selection cancels or supersedes a stale one so the viewer never shows an entry the user has moved away from.\n- Every caller keeps working: File > Open, command-line open, forwarded hand-off, the key prompt flow (`OpenWithKeyPromptAsync`), reload, and the MCP `open_archive` / `reload_archive` / `select_entry` / `get_entry` tools, which must still return only once the open / selection is complete (contract unchanged).\n- Concurrency: a second open while one is in flight, or a close/quit during an open, must not corrupt `_open` / `_roots`.\n\n**Done when:** opening a large archive and selecting a large entry leave the UI responsive (dispatcher not blocked for the duration; measured, before and after), all callers above verified over MCP on the Debug copy, and the MCP tool contract is unchanged.\n\n**Done, 2026-10-31** (branch wb-16-off-thread-open). Review passed (two rounds; all findings fixed). Verified over MCP on the Debug copy (port 4010) by `test`:\n- Opens of 1 to 1371 entries (up to 105 MB archives) ok in 11-99 ms (measured); a concurrent get_state answered in 15-54 ms during opens.\n- select_entry on a 37.5 MB entry took 488 ms wall while get_state polls answered in 6-57 ms, one at 320 ms (likely the view build on the UI thread after the off-thread decode; one sample incl. JIT; not ticketed).\n- select_entry returns after the view is built; rapid supersede always shows the later request.\n- Encrypted: no key / wrong key / right key / three queued opens each return their own message.\n- reload_archive refused with the right reason when edited, closed or saving during the reload; edits survive; saves verified three ways.\n- Regression of add/rename/delete/set_entry_text/replace/update_frame/undo/redo/save passed; quit during opens exits cleanly with no file lock.\nUnverified: the \"Opening <name>...\" status text (opens too fast to capture) and the \"a save of it ran while reloading\" reason (could not time a save inside the reload window).\nBuild note: compiled against hba-lib's working copy with uncommitted HBA-0056 changes; no Hba.Core fault seen.\n"
+}

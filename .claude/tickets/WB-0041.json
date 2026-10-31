@@ -1,0 +1,25 @@
+{
+  "id": "WB-0041",
+  "summary": "hba-lib: Entry.Raw can return null when Unload races the decode",
+  "status": "blocked",
+  "severity": "low",
+  "owner_area": "ui",
+  "target_patch": "next",
+  "tags": [
+    17,
+    2
+  ],
+  "author": "ui",
+  "created": "2026-10-31T22:25:39Z",
+  "updated": "2026-10-31T22:27:45Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/MainWindow.axaml.cs"
+    ],
+    "tickets": [
+      "WB-0037"
+    ]
+  },
+  "body": "Found while moving entry decoding off the UI thread (WB-0037). Read, not run.\n\n`Entry.Raw`'s getter in hba-lib (`projects/hbatool/Hba.Core/Archive.cs`, the `Raw` property near line 32) stores the decoded payload in the `_raw` field and then returns the field, not the local result:\n\n    _raw = Payload.Decode(blob, Path, null).Array!;\n    ...\n    return _raw;\n\n`Unload()` (same file, near line 91) sets `_raw = null`. If an `Unload` or `UnloadAll` on another thread lands between that store and the return, the getter returns **null** from a property typed non-nullable `byte[]`. The Workbench now decodes on the thread pool while the UI thread can call `UnloadAll` (after every successful save) and `Unload` (on navigating away), so this race is reachable. The Workbench works around it locally only by never unloading an entry it is decoding and by re-reading `Raw` once if it comes back null (`DecodeForView` in `src/Hba.Workbench/MainWindow.axaml.cs`); it cannot guard a save's `UnloadAll`.\n\nAsk (upstream, hba-lib): make the getter return the decoded array it produced (a local), so a concurrent `Unload` can at worst cost a re-decode, never a null; and say in the API comment which `Entry` members are safe to call concurrently (Raw from two threads; Raw against Unload; Raw against a save's Rebind).\n\nNumbers: none measured; the window is a field store and a field load apart, so it is rare, but a null here surfaces as a NullReferenceException in whatever reads the bytes.\n\n**Handed upstream, 2026-10-31:** sent to the hba-lib session; it filed HBA-0056 (C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\hba-lib\\.claude\\tickets\\HBA-0056.json). Blocked here until a delivery lands and is verified in this repo.\n"
+}

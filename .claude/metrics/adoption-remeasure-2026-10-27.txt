@@ -1,0 +1,106 @@
+HBA Workshop - adoption re-measure (Step 5 of adopt-project-standards; ticket WB-0032)
+Run: 2026-10-27, scheduled task hba-workshop-standards-remeasure (automated, read-only).
+Baseline: .claude/metrics/adoption-baseline-2026-10-20.txt (before adoption)
+Command: python -B "C:\Users\ShadowEvil\.claude\skills\adopt-project-standards\tools\transcript_metrics.py" --project "C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop" --since 2026-10-20
+
+Labels: [measured] = printed by the tool; [derived] = computed here from measured numbers.
+
+=== VERDICT ON SAMPLE SIZE ===
+Too small to judge. Since 2026-10-20 there are 9 subagent transcripts and 9 subagent segments
+(5 that edited + 4 that did not) [measured], against 24 transcripts / 25 segments in the
+baseline [measured] and a threshold of about 50 dispatches. 454 tool calls vs 1666 [measured].
+Every delta below is directional only; one session can swing any of them.
+Pace: 9 segments in 7 days [derived] -> ~50 segments needs about 5-6 more weeks.
+Recommended re-run: 2026-12-08 (or earlier once ~50 dispatches have happened).
+Caveat (unverified): the window starts on the baseline day, so it may include the adoption
+session's own work (e.g. reads of documentation_standards.md and portable_workflow.md).
+
+=== RAW OUTPUT (verbatim) ===
+project: C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop   since 2026-10-20
+transcripts: 3 main, 9 subagent   unique tool calls: 454   failed: 14 (3.1%)
+
+A. ORIENTATION (subagent segments: each real dispatch or resume)
+   turns before first edit, segments that edited: n 5  median 4  p75 8  mean 5.2
+   segments with no edit (read-only work, or never reached an edit): 4
+
+B. DOCS (approximate for shell commands)  0.2M of 0.9M tool-output chars (17.2%)
+   file                                                  reads per read search srch chr
+   .claude/docs/tickets.md                                   9     5.2k     20      13k
+   .claude/docs/team_workflow.md                             7     2.5k      3       5k
+   .claude/agents/test.md                                    5     3.6k      1       1k
+   .claude/docs/documentation_standards.md                   4     2.9k      0       0k
+   .claude/agents/automation.md                              3     3.5k      0       0k
+   CLAUDE.md                                                 5     0.6k      7       6k
+   .claude/agents/ui.md                                      2     3.4k      0       0k
+   .claude/agents/review.md                                  2     1.7k      2       2k
+   .claude/docs                                              1     1.3k      1       3k
+   .claude/docs/portable_workflow.md                         2     1.9k      0       0k
+   .claude/docs/changelog_format.md                          2     1.0k      0       0k
+   .claude/agents                                            1     1.3k      0       0k
+
+C. FRICTION
+   hook denials: 0 (0.00 per 100 calls)
+   tool errors by tool (rate = errors per call of that tool):
+     PowerShell                                   6 of     99 (6.1%)
+     Write                                        4 of     50 (8.0%)
+     Bash                                         2 of     74 (2.7%)
+     Edit                                         1 of     76 (1.3%)
+     Remove-Item                                  1 of      1 (100.0%)
+
+D. HABITS
+   heredoc-written scripts: 0 (0.0 per 100 shell calls)
+   PowerShell code searches: 6 (6.1 per 100 PowerShell calls); Grep tool calls: 40
+   subagent reads of CLAUDE.md / agent briefs (already in context): 2
+
+=== COMPARISON (baseline -> now; sample sizes in brackets) ===
+
+1. Docs
+   - Docs share of tool output: 10.6% (0.4M/3.7M) -> 17.2% (0.2M/0.9M) [measured].
+     WORSE as a share. Absolute docs output fell 0.4M -> 0.2M but total output fell 4x,
+     so docs reads (fixed cost per session) weigh more in a small window. Did not help yet.
+   - CLAUDE.md per read: 1.0k (27 reads) -> 0.6k (5 reads) [measured]; -40% [derived]. Improved.
+     Searches of it 52 -> 7 [measured].
+   - team_workflow.md per read: 5.2k (8 reads) -> 2.5k (7 reads) [measured]; -52% [derived]. Improved.
+   - portable_workflow.md (now a pointer): 0 reads -> 2 reads at 1.9k each [measured].
+     NOT helped: it is still read, and 1.9k per read is not pointer-sized. Check whether
+     the reads hit the old full file (possibly the adoption session itself) or the pointer
+     is larger than intended (unverified).
+   - tickets.md per read: 3.2k (26 reads) -> 5.2k (9 reads) [measured]; +63% [derived]. WORSE
+     per read (likely the ticket system 1.3.0 doc update; unverified). Search chars 72k -> 13k
+     [measured].
+   - New in the list: documentation_standards.md 4 reads x 2.9k [measured] (likely adoption work; unverified).
+
+2. Orientation (turns before first edit, segments that edited)
+   - median 8 -> 4, p75 10 -> 8, mean 8.2 -> 5.2 [measured]; n 18 -> 5 [measured].
+   - segments total 25 (18 + 7) -> 9 (5 + 4) [derived from measured].
+   Improved in direction; n=5 is far too small to rely on.
+
+3. Hook denials per rule
+   - W2: 2 (across 2 transcripts, 0.12/100 calls) -> 0 (0.00/100 calls, 454 calls) [measured].
+   - No other rule fired in either window [measured]. At 0.12/100 the baseline would predict
+     ~0.5 denials in 454 calls [derived], so 0 says nothing yet.
+
+4. Habits
+   - Heredoc-written scripts per 100 shell calls: 20.6 (185 of ~896) -> 0.0 (0 of 173)
+     [measured; shell-call totals derived as Bash + PowerShell calls]. Clear improvement;
+     the strongest signal in this run.
+   - PowerShell code searches per 100 PowerShell calls: 4.3 (8/184) -> 6.1 (6/99) [measured].
+     WORSE (the rule did not help yet; 6 events). Grep tool calls 86 -> 40 [measured].
+   - Subagent reads of CLAUDE.md/agent briefs: 10 (25 segments) -> 2 (9 segments) [measured];
+     0.40 -> 0.22 per segment [derived]. Improved.
+
+5. Error rates
+   - Bash: 4.8% (34/712) -> 2.7% (2/74) [measured]. Improved (small n).
+   - PowerShell: 8.2% (15/184) -> 6.1% (6/99) [measured]. Improved (small n).
+   - Write: 0.5% (1/191) -> 8.0% (4/50) [measured]. WORSE. Not in the brief's list but notable:
+     with 0 hook denials these are not W-rule blocks; plausibly "file not read first" or
+     path errors (unverified - inspect the 4 failures).
+   - Remove-Item 1 of 1 failed [measured] (new row; cause unverified).
+   - Overall failed calls: 3.1% (52/1666) -> 3.1% (14/454) [measured]. Unchanged.
+
+=== SUMMARY ===
+Improved: heredocs 20.6 -> 0.0/100 shell calls; CLAUDE.md and team_workflow.md cheaper per read;
+orientation median 8 -> 4; brief re-reads 10 -> 2; Bash/PowerShell error rates down.
+Did not help / worse: docs share 10.6% -> 17.2%; tickets.md per read 3.2k -> 5.2k; portable_workflow.md
+still read at 1.9k; PowerShell code searches 4.3 -> 6.1; Write errors 0.5% -> 8.0%.
+Sample: 9 segments vs ~50 needed - too small to judge. Re-run on 2026-12-08.

@@ -1,0 +1,23 @@
+{
+  "id": "WB-0038",
+  "summary": "Explorer tree builds every node at open; build folders lazily on expand",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "ui",
+  "target_patch": "backlog",
+  "tags": [
+    12,
+    16
+  ],
+  "author": "pm",
+  "created": "2026-10-31T22:18:17Z",
+  "updated": "2026-10-31T22:18:17Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/MainWindow.axaml.cs:794"
+    ],
+    "tickets": []
+  },
+  "body": "From an external evaluation the user relayed on 2026-10-31 (\"The explorer tree builds every node up front, which would be slow with about 25,000 entries\"); the user asked for it to be filed and worked.\n\nFound (read, not run): `LoadArchive` calls `BuildInto(root.Children, owner)` (src/Hba.Workbench/MainWindow.axaml.cs:794), which creates a `TreeNode` for every folder and entry when the archive opens. Not yet measured at 25k entries.\n\nAsk:\n1. Measure first: open time and tree build time on a synthetic archive of about 25,000 entries in nested folders (fixture made in scratch, not committed), before any change.\n2. Build children only when a folder is first expanded (placeholder child so the expander shows), keeping selection, rename, add, delete, reveal-by-path (MCP `select_entry` must still find and expand a deep entry) and the `[encrypted]` / dirty markers working.\n3. Measure again with the same fixture.\n\n**Done when:** before/after numbers recorded on this ticket (measured), every tree operation above verified over MCP, and the MCP tool contract unchanged.\n"
+}
