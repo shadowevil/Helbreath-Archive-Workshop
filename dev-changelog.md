@@ -1,33 +1,14 @@
-## Archives open and entries load without freezing the window
-
-### UI
-
-**Fixed**
-- A reload is dropped ("Reload of <name> dropped: ...") instead of being swapped in when its archive was closed or replaced, is being saved, was saved while the reload ran, or was edited while it ran (`OpenArchive.EditStamp` / `SaveStamp` plus the state hash, compared on the UI thread; WB-0037).
-- Selecting a frame node of a sheet that is still loading selects that frame once the sheet appears, and a failure in that selection (`RunWhenShown`) no longer replaces the view with "Could not read".
-
-**Added**
-- `MainWindow.CurrentViewTask` completes, never faulting, when the latest `ShowEntry` view is on screen, including any frame selection that follows it, or when the view failed or was superseded.
-- `internal sealed record LoadOutcome(bool Ok, string Message)` in `OpenArchive.cs`, carrying the exact final status text of one open.
-
-**Changed**
-- Opening an archive (header check, key attempts, wrong-key probe, fingerprint) runs off the UI thread; opens are serialized by a `SemaphoreSlim`, the status bar shows "Opening <name>..." meanwhile, and `LoadArchive` became `Task<LoadOutcome> LoadArchiveAsync(path, onlyKey, keySource, remember, OpenArchive? replacing = null)`.
-- Selecting an entry whose payload is on disk decodes it (and builds the image bitmap or text) off the UI thread behind a "Loading..." placeholder; a newer selection drops the stale one and disposes its bitmap, and entries already in memory still build at once.
-- The command-line open runs in the background and the startup keyfile prompt waits for it; a forwarded hand-off awaits the async open on its pipe thread.
-
-### Automation
-
-**Fixed**
-- `open_archive` and `reload_archive` report the open's own result text (`LoadOutcome.Message`) instead of reading the status bar back, so a queued open can no longer overwrite the error.
-
-**Changed**
-- `open_archive`, `reload_archive`, `close_archive`, `select_entry`, `add_file`, `rename_entry`, `delete_entry`, `set_entry_text`, `replace_entry`, `undo`, `redo` and the entry-addressed frame tools return only once the open or the entry view is complete (`await LoadArchiveAsync` / `CurrentViewTask` via `OnUiAsync`); no tool names, arguments or result shapes changed.
-- `reload_archive` passes the archive it replaces and is refused ("reload failed: Reload of <name> dropped: <reason>.") if that archive is closed, saving, saved or edited while the reload runs; `hba-workbench-mcp.md` notes it on the tool's row.
+﻿## The Workbench has automated tests
 
 ### Project
 
 **Added**
-- Tickets WB-0037 to WB-0040 from the external evaluation relayed on 2026-10-31 (off-thread open, lazy tree, test project, `MainWindow` split), and WB-0041 for the upstream `Entry.Raw` race, handed to hba-lib as HBA-0056.
-- `.claude/metrics/adoption-remeasure-2026-10-27.txt`, the scheduled standards re-measure (sample too small to judge; re-run recommended 2026-12-08), and the closed ticket WB-0036.
+- `src/Hba.Workbench.Tests`, an xUnit project in `Workshop.sln` run by `dotnet test Workshop.sln` (21 tests, all passing): `KeyStore` (ids never reused, duplicate bytes, key length, default names, fingerprint, copy-on-add, rename/remove, recent-use order, `Changed`), `DestPath` (blank, invalid, relative and trailing-separator refusals with their messages, parent creation) and an Hba.Core smoke set (plain and encrypted save/open round trips, a wrong key failing the payload read, read after `Unload`), with fixtures generated in the test (WB-0039).
+- Ticket WB-0042: adopt hba-lib's `Archive.PeekHeader` and, once HBA-0054 lands, `Archive.VerifyKey` / `WrongKeyException` in place of the hand-rolled header read and wrong-key probe.
 
-Summary: UI and Automation: archive opening and entry decoding moved off the UI thread behind an async `LoadArchiveAsync` / `CurrentViewTask` contract, with reloads refused when the archive changed underneath them. (2026-10-31)
+**Changed**
+- `Hba.Workbench.csproj` gives `InternalsVisibleTo` to `Hba.Workbench.Tests`; `.claude/docs/team_workflow.md` step 6 runs `dotnet test Workshop.sln` at integration.
+- WB-0041 closed: hba-lib's HBA-0056 (`Entry.Raw` never returns null under a concurrent `Unload`) verified at hba-lib f86e470, building with 0 warnings and 0 errors.
+- WB-0038 closed as wont_do on measurement: a 25,000-entry archive opens in 75-100 ms with the eager tree build, flat or nested, and the UI stall does not grow with folder size.
+
+Summary: Project only: a test project for the window-free logic and Hba.Core round trips, run at integration; the lazy-tree ticket closed on measured numbers. (2026-10-31)

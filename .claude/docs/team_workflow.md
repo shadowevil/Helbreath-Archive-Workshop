@@ -132,7 +132,8 @@ numbers are measured again. The ticket then closes with those numbers.
 4. **Contract** agreed and written into the briefs.
 5. **Dispatch.** Agents implement in their areas, delete their scratch, and report.
 6. **Integrate**: `git status --short` for strays, then `dotnet build Workshop.sln` with 0 errors, and the
-   warnings compared with before.
+   warnings compared with before, then `dotnet test Workshop.sln` with every test passing
+   (`src/Hba.Workbench.Tests`, the window-free logic; WB-0039). New window-free logic gets tests there.
 7. **Review, then verify.** Dispatch `review` (read-only) with the diff and the goal, not the authors'
    reasoning (global rule, 2026-10-20; WB-0032). Its findings go to the owning area as tickets or a
    resumed dispatch, and a fix is reviewed again. Then dispatch `test` against the built Debug output.
