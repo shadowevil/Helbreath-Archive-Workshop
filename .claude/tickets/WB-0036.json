@@ -1,0 +1,23 @@
+{
+  "id": "WB-0036",
+  "summary": "replace_entry on a Spritesheet keeps old frame rects that exceed a smaller new image",
+  "status": "wont_do",
+  "severity": "medium",
+  "owner_area": "ui",
+  "target_patch": "backlog",
+  "tags": [
+    5,
+    9,
+    2,
+    11
+  ],
+  "author": "pm",
+  "created": "2026-10-22T21:37:49Z",
+  "updated": "2026-10-22T21:40:04Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": []
+  },
+  "body": "Requested by hba-game (local_210115c1-a5bd-4406-ac67-53e8dfdae2f9) on 2026-10-22 via cross-session message.\n\n`replace_entry` on a Spritesheet entry swaps the image but leaves the frame table as it was, so when the new image is smaller the frames run past its bounds.\n\nSeen against expected (reported by hba-game, not yet reproduced here):\n\n| | value |\n| --- | --- |\n| entry | `effects.hba`, `sprites/effects/gm_tag`, one-frame Spritesheet |\n| old image | 199x72, frame 0 = (0,0,199,72), pivot (0,0) |\n| new image | 128x44 PNG via `replace_entry` |\n| frame 0 after replace, save and reopen | (0,0,199,72), out of bounds (reported) |\n\nExpected: the frames are clamped or refit to the new image (a one-frame sheet whose frame covered the whole old image is refit to the whole new image), or `replace_entry` refuses or warns, naming the frames that no longer fit.\n\nRecreation steps (from the requester):\n1. Make a plain archive with one Spritesheet entry from a 199x72 PNG, one frame (0,0,199,72), pivot (0,0). Save, close and reopen it.\n2. Call `replace_entry` on that entry with a 128x44 PNG. Save, close and reopen.\n3. Call `get_frames` on the entry: frame 0 is still (0,0,199,72).\n\nNot known: whether the UI's Replace command behaves the same as the MCP tool (both are expected to share the `MainWindow` replace path; unverified), and which of refit / clamp / refuse is wanted is a design call. A warning or refusal in the tool result is a `ui` <-> `automation` contract change.\n\nThe requester's workaround was `update_frame`.\n\n**Done when:** after step 2, every frame rect lies inside the new image's bounds (x+w <= 128, y+h <= 44), or `replace_entry` returned a warning or refusal naming the out-of-bounds frames; verified over MCP.\n\nSource: hba-game cross-session report, 2026-10-22, Workbench appVersion 1.0.0 (get_state).\n\n**Closed as wont_do, 2026-10-22:** the user ruled it is not an issue: \"The frame just has to be resized. We can close that ticket and ignore it.\" After a replace with a different-size image, the frames are resized by hand (`update_frame` over MCP, or the frame editor). Not reproduced here; a reproduction was started and stopped on this ruling.\n\nCode note for the record (read, not run): both replace paths, `MainWindow.ReplaceEntry` (src/Hba.Workbench/MainWindow.axaml.cs:2460) and `ReplaceEntryAsync` (src/Hba.Workbench/MainWindow.Automation.cs:738) (as of 2026-10-22), set `SheetW`/`SheetH` from the new image and leave the frame table unchanged, which matches the report.\n"
+}

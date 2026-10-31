@@ -10,6 +10,10 @@ public sealed record CorruptEntry(string Path, string Error);
 // (Hba.Core.CorruptEntriesException), in the library's order (sorted by path).
 public sealed record SaveFailure(string Message, System.Collections.Generic.IReadOnlyList<CorruptEntry>? CorruptEntries);
 
+// How one MainWindow.LoadArchiveAsync call ended. Message is the text it left in the status bar
+// (the workspace summary on success, the reason on failure), captured as that open finished.
+internal sealed record LoadOutcome(bool Ok, string Message);
+
 // Tracks one archive open in the workspace: its on-disk path, the loaded Archive, the key it
 // was opened with (needed to save encrypted archives), and its root tree node. Every TreeNode
 // carries a reference to its owner so edits know what to mutate and where to save.
@@ -23,6 +27,8 @@ public sealed class OpenArchive
     public string BaseName = "";
     public byte[] CleanHash = System.Array.Empty<byte>(); // logical fingerprint at last open/save
     public bool Saving; // a save of this archive is writing to disk right now (blocks re-entry)
+    public int EditStamp; // bumped by every MarkDirty: a reload that started earlier sees it moved
+    public int SaveStamp; // bumped as every save starts: a reload that started earlier sees it moved
 
     // Split policy for this archive: whether saves cap it into <=PartSizeMB volumes. Seeded from
     // the file on open (a spanned .hba reports its own cap) and editable via Tools > Archive splitting.

@@ -1,0 +1,22 @@
+{
+  "id": "WB-0040",
+  "summary": "Split the 3,605-line MainWindow.axaml.cs by concern, no behaviour change",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "ui",
+  "target_patch": "backlog",
+  "tags": [
+    16
+  ],
+  "author": "pm",
+  "created": "2026-10-31T22:18:17Z",
+  "updated": "2026-10-31T22:18:17Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/MainWindow.axaml.cs"
+    ],
+    "tickets": []
+  },
+  "body": "From an external evaluation the user relayed on 2026-10-31 (\"Almost all the UI logic sits in one 3,600-line window file\"); the user asked for it to be filed and worked.\n\nFound (measured 2026-10-31): `src/Hba.Workbench/MainWindow.axaml.cs` is 3,605 lines; `MainWindow.Automation.cs` (automation's) is 1,087.\n\nAsk: split `MainWindow.axaml.cs` by concern into partial-class files or small collaborators, with no behaviour change. Candidate seams: archive open/close/reload and the key flow; the explorer tree; the entry viewer (`ShowEntry` and the per-type views); entry edits (add / replace / rename / delete / undo); frame and pivot commands; settings/theme. Plan the seams first (read-only proposal to the PM), then split in steps that each build.\n\nContract: the `MainWindow` members that `MainWindow.Automation.cs` calls keep their names and signatures (the `ui` <-> `automation` contract); if one must move, it is agreed first and both sides land together.\n\nOrder: after the off-thread open and the lazy tree, so the split is not done twice; logic the split frees from the window gets tests under the test-project ticket.\n\n**Done when:** no file in the split is over roughly 800 lines, the build has 0 errors and no new warnings, `review` finds no behaviour change, and a `test` regression pass over MCP (open, key prompt, view, edit, save, frames) passes.\n"
+}

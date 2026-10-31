@@ -78,7 +78,7 @@ public partial class MainWindow : IAutomationHost
 
     // --- navigate --------------------------------------------------------------------
 
-    public Task<ActionResult> OpenArchiveAsync(string path, string? keyPath) => OnUi(() =>
+    public Task<ActionResult> OpenArchiveAsync(string path, string? keyPath) => OnUiAsync<ActionResult>(async () =>
     {
         string full;
         try { full = System.IO.Path.GetFullPath(path); }
@@ -86,7 +86,7 @@ public partial class MainWindow : IAutomationHost
 
         // With a keyPath only that key is tried, and it joins the instance key store only if it opens
         // the archive. Without one, LoadArchive tries the stored keys. Nothing is added on failure.
-        bool loaded;
+        LoadOutcome outcome;
         if (!string.IsNullOrEmpty(keyPath))
         {
             var (key, err) = ReadKeyFile(keyPath);
@@ -94,16 +94,16 @@ public partial class MainWindow : IAutomationHost
             {
                 return new ActionResult(false, err!);
             }
-            loaded = LoadArchive(full, key, keyPath);
+            outcome = await LoadArchiveAsync(full, key, keyPath);
         }
         else
         {
-            loaded = LoadArchive(full);
+            outcome = await LoadArchiveAsync(full);
         }
 
-        if (!loaded)
+        if (!outcome.Ok)
         {
-            return new ActionResult(false, StatusText.Text ?? "could not open archive.");
+            return new ActionResult(false, string.IsNullOrEmpty(outcome.Message) ? "could not open archive." : outcome.Message);
         }
         var owner = _open.FirstOrDefault(o => string.Equals(o.Path, full, StringComparison.OrdinalIgnoreCase));
         return new ActionResult(true, $"Opened {System.IO.Path.GetFileName(full)} ({owner?.Archive.Count ?? 0} entries).");
@@ -177,7 +177,7 @@ public partial class MainWindow : IAutomationHost
         return new ActionResult(true, msg);
     });
 
-    public Task<ActionResult> CloseArchiveAsync(string path) => OnUi(() =>
+    public Task<ActionResult> CloseArchiveAsync(string path) => OnUiAsync<ActionResult>(async () =>
     {
         var owner = OwnerFor(path);
         if (owner is null)
@@ -189,12 +189,13 @@ public partial class MainWindow : IAutomationHost
             return new ActionResult(false, "refusing to close: archive has unsaved changes (Observe mode will not discard).");
         }
         RemoveArchive(owner);
+        await CurrentViewTask;
         return new ActionResult(true, $"Closed {owner.BaseName}.");
     });
 
     // Re-opens an archive from disk in place, replacing the in-memory copy - the direct way to
     // verify what a save actually wrote (Open validates the trailer + per-entry hashes).
-    public Task<ActionResult> ReloadArchiveAsync(string? archivePath, bool force) => OnUi(() =>
+    public Task<ActionResult> ReloadArchiveAsync(string? archivePath, bool force) => OnUiAsync<ActionResult>(async () =>
     {
         var owner = OwnerFor(archivePath);
         if (owner is null)
@@ -212,11 +213,11 @@ public partial class MainWindow : IAutomationHost
         // Reload with the archive's own key only (remember:false: a reload adds nothing to the key
         // store). Replacing the open copy (retargeting the active pointer, the viewer and the undo
         // stacks) is LoadArchive's job.
-        bool loaded = LoadArchive(owner.Path, owner.Key, null, remember: false);
-        if (!loaded)
+        var outcome = await LoadArchiveAsync(owner.Path, owner.Key, null, remember: false, replacing: owner);
+        if (!outcome.Ok)
         {
             // The old in-memory copy is untouched on failure.
-            return new ActionResult(false, $"reload failed: {StatusText.Text}");
+            return new ActionResult(false, $"reload failed: {outcome.Message}");
         }
         var fresh = _open.First(o => string.Equals(o.Path, owner.Path, StringComparison.OrdinalIgnoreCase));
         return new ActionResult(true, $"Reloaded {fresh.BaseName} from disk ({fresh.Archive.Count} entries).");
@@ -258,7 +259,7 @@ public partial class MainWindow : IAutomationHost
             : "Quitting.");
     });
 
-    public Task<ActionResult> SelectEntryAsync(string path) => OnUi(() =>
+    public Task<ActionResult> SelectEntryAsync(string path) => OnUiAsync<ActionResult>(async () =>
     {
         var node = FindEntryNode(path);
         if (node is null)
@@ -266,6 +267,7 @@ public partial class MainWindow : IAutomationHost
             return new ActionResult(false, $"no entry found at '{path}'.");
         }
         Explorer.SelectedItem = node; // drives OnEntrySelected -> ShowEntry, exactly like a click
+        await CurrentViewTask; // return only once the view is built (decode may be off-thread)
         return new ActionResult(true, $"Selected {path}.");
     });
 
@@ -656,9 +658,9 @@ public partial class MainWindow : IAutomationHost
             return ApplyArrangeResult(entry, owner, result);
         });
 
-    public Task<ActionResult> UndoAsync() => OnUi(() => { var (ok, msg) = DoUndo(); return new ActionResult(ok, msg); });
+    public Task<ActionResult> UndoAsync() => OnUiAsync<ActionResult>(async () => { var (ok, msg) = DoUndo(); await CurrentViewTask; return new ActionResult(ok, msg); });
 
-    public Task<ActionResult> RedoAsync() => OnUi(() => { var (ok, msg) = DoRedo(); return new ActionResult(ok, msg); });
+    public Task<ActionResult> RedoAsync() => OnUiAsync<ActionResult>(async () => { var (ok, msg) = DoRedo(); await CurrentViewTask; return new ActionResult(ok, msg); });
 
     // Resolves the (owner, entry) an image tool should act on: the entry at 'path' (searched across
     // open archives), or the one currently on screen when path is omitted.
@@ -680,7 +682,7 @@ public partial class MainWindow : IAutomationHost
     // Shared shell for the entry-addressable frame tools: resolve the target (the entry at 'path', or
     // the one on screen), emit the standard not-found message, run the core op, and wrap its result.
     // 'noun' names what the tool wants when nothing is on screen.
-    private Task<ActionResult> WithEntry(string? path, string noun, Func<Entry, OpenArchive, (bool Ok, string Msg)> op) => OnUi(() =>
+    private Task<ActionResult> WithEntry(string? path, string noun, Func<Entry, OpenArchive, (bool Ok, string Msg)> op) => OnUiAsync<ActionResult>(async () =>
     {
         if (ResolveEntryAndOwner(path) is not { } hit)
         {
@@ -689,10 +691,11 @@ public partial class MainWindow : IAutomationHost
                 : $"no entry found at '{path}'.");
         }
         var (ok, msg) = op(hit.Entry, hit.Owner);
+        await CurrentViewTask; // the op may have rebuilt the viewer via ShowEntry
         return new ActionResult(ok, msg);
     });
 
-    public Task<ActionResult> SetEntryTextAsync(string path, string text) => OnUi(() =>
+    public Task<ActionResult> SetEntryTextAsync(string path, string text) => OnUiAsync<ActionResult>(async () =>
     {
         if (FindEntry(path) is not { } hit)
         {
@@ -708,11 +711,12 @@ public partial class MainWindow : IAutomationHost
         if (ReferenceEquals(_currentEntry, hit.Entry))
         {
             ShowEntry(hit.Entry, hit.Owner); // refresh the open editor
+            await CurrentViewTask;
         }
         return new ActionResult(true, $"Set text of {path} ({hit.Entry.Raw.Length} bytes).");
     });
 
-    public Task<ActionResult> AddFileAsync(string entryPath, string sourceFilePath, string? archivePath) => OnUi(() =>
+    public Task<ActionResult> AddFileAsync(string entryPath, string sourceFilePath, string? archivePath) => OnUiAsync<ActionResult>(async () =>
     {
         var owner = OwnerFor(archivePath);
         if (owner is null)
@@ -730,12 +734,13 @@ public partial class MainWindow : IAutomationHost
         }
         owner.Archive.Add(entry);
         AfterStructuralEdit(owner);
+        await CurrentViewTask;
         return new ActionResult(true, entry.Type == EntryType.Image
             ? $"Added {entry.Path} (image {entry.Image!.Width}x{entry.Image.Height})."
             : $"Added {entry.Path} ({bytes.Length} bytes).");
     });
 
-    public Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath) => OnUi(() =>
+    public Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath) => OnUiAsync<ActionResult>(async () =>
     {
         if (FindEntry(path) is not { } hit)
         {
@@ -775,11 +780,12 @@ public partial class MainWindow : IAutomationHost
         if (ReferenceEquals(_currentEntry, entry))
         {
             ShowEntry(entry, hit.Owner);
+            await CurrentViewTask;
         }
         return new ActionResult(true, $"Replaced {path} ({entry.Raw.Length} bytes).");
     });
 
-    public Task<ActionResult> RenameEntryAsync(string oldPath, string newPath) => OnUi(() =>
+    public Task<ActionResult> RenameEntryAsync(string oldPath, string newPath) => OnUiAsync<ActionResult>(async () =>
     {
         var owner = _open.FirstOrDefault(o => o.Archive.Contains(oldPath))
                     ?? _open.FirstOrDefault(o => o.Archive.EntriesUnsorted().Any(e => e.Path.StartsWith(oldPath + "/", StringComparison.Ordinal)));
@@ -791,12 +797,13 @@ public partial class MainWindow : IAutomationHost
         {
             int n = owner.Archive.Move(oldPath, newPath);
             AfterStructuralEdit(owner);
+            await CurrentViewTask; // a tree refresh can re-select an entry
             return new ActionResult(true, $"Renamed {n} entr{(n == 1 ? "y" : "ies")} ({oldPath} -> {newPath}).");
         }
         catch (Exception ex) { return new ActionResult(false, $"rename failed: {ex.Message}"); }
     });
 
-    public Task<ActionResult> DeleteEntryAsync(string path) => OnUi(() =>
+    public Task<ActionResult> DeleteEntryAsync(string path) => OnUiAsync<ActionResult>(async () =>
     {
         var entryOwner = _open.FirstOrDefault(o => o.Archive.Contains(path));
         if (entryOwner is not null)
@@ -805,6 +812,7 @@ public partial class MainWindow : IAutomationHost
             TabStrip.IsVisible = false;
             Breadcrumb.IsVisible = false;
             AfterStructuralEdit(entryOwner);
+            await CurrentViewTask;
             return new ActionResult(true, $"Deleted {path}.");
         }
         var folderOwner = _open.FirstOrDefault(o => o.Archive.EntriesUnsorted().Any(e => e.Path.StartsWith(path + "/", StringComparison.Ordinal)));
@@ -814,6 +822,7 @@ public partial class MainWindow : IAutomationHost
             TabStrip.IsVisible = false;
             Breadcrumb.IsVisible = false;
             AfterStructuralEdit(folderOwner);
+            await CurrentViewTask;
             return new ActionResult(true, $"Deleted folder {path} ({n} entries).");
         }
         return new ActionResult(false, $"nothing to delete at '{path}'.");
