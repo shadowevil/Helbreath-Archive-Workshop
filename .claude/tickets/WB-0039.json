@@ -1,21 +1,21 @@
 {
   "id": "WB-0039",
   "summary": "Add a test project for the window-free logic",
-  "status": "open",
+  "status": "done",
   "severity": "medium",
   "owner_area": "project",
-  "target_patch": "backlog",
+  "target_patch": "wb-17",
   "tags": [
     6,
     18
   ],
   "author": "pm",
   "created": "2026-10-31T22:18:17Z",
-  "updated": "2026-10-31T22:18:17Z",
+  "updated": "2026-10-31T22:56:31Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "From an external evaluation the user relayed on 2026-10-31 (\"It has no tests\"); the user asked for it to be filed and worked.\n\nFound: `Workshop.sln` holds one project, `src/Hba.Workbench/Hba.Workbench.csproj`. There is no test project; verification today is the `test` agent driving the app over MCP.\n\nAsk: add an xUnit test project (`test/` is the gitignored fixture folder, so the project lives at `src/Hba.Workbench.Tests/`) in `Workshop.sln`, runnable with `dotnet test Workshop.sln`, covering the logic that does not need a window:\n- `KeyStore` (ids never reused, fingerprint, rename, remove, used-by),\n- `DestPath.PrepareFile` / `PrepareDir` (refusals: relative, invalid, trailing separator; parent creation),\n- the wrong-key classification (all probes fail -> wrong key; one fails -> damaged entry), extracted into a testable unit if it is not one,\n- the tree build (folder nesting, counts) once WB lazy-tree lands,\n- an archive round trip (create, add, save, reopen) through `Hba.Core`, with fixtures generated in the test, not committed binaries.\n\nLogic that lives inside `MainWindow` and cannot be reached is noted for the MainWindow split ticket rather than tested through the UI.\n\n**Done when:** `dotnet test Workshop.sln` passes from a clean checkout (with the `external/hba-lib` junction), the team docs say when tests run (step 6 of the lifecycle), and the count of tests is recorded here.\n"
+  "body": "From an external evaluation the user relayed on 2026-10-31 (\"It has no tests\"); the user asked for it to be filed and worked.\n\nFound: `Workshop.sln` holds one project, `src/Hba.Workbench/Hba.Workbench.csproj`. There is no test project; verification today is the `test` agent driving the app over MCP.\n\nAsk: add an xUnit test project (`test/` is the gitignored fixture folder, so the project lives at `src/Hba.Workbench.Tests/`) in `Workshop.sln`, runnable with `dotnet test Workshop.sln`, covering the logic that does not need a window:\n- `KeyStore` (ids never reused, fingerprint, rename, remove, used-by),\n- `DestPath.PrepareFile` / `PrepareDir` (refusals: relative, invalid, trailing separator; parent creation),\n- the wrong-key classification (all probes fail -> wrong key; one fails -> damaged entry), extracted into a testable unit if it is not one,\n- the tree build (folder nesting, counts) once WB lazy-tree lands,\n- an archive round trip (create, add, save, reopen) through `Hba.Core`, with fixtures generated in the test, not committed binaries.\n\nLogic that lives inside `MainWindow` and cannot be reached is noted for the MainWindow split ticket rather than tested through the UI.\n\n**Done when:** `dotnet test Workshop.sln` passes from a clean checkout (with the `external/hba-lib` junction), the team docs say when tests run (step 6 of the lifecycle), and the count of tests is recorded here.\n\n**Done, 2026-10-31** (branch wb-17-test-project): `src/Hba.Workbench.Tests` (xUnit) in `Workshop.sln`; `dotnet test Workshop.sln`: 21 passed, 0 failed (measured); `dotnet build Workshop.sln`: 0 warnings, 0 errors. Covers `KeyStore` (9 tests), `DestPath` (6 tests, 9 cases) and an Hba.Core smoke set (3). Review passed; its two should-fix points (narrow negative assertions, assert the refusal reason) were applied and the solution diff trimmed to the 6 added lines. `team_workflow.md` step 6 now runs the tests at integration.\n\nNot covered yet, by design: the Hba.Core tests exercise hba-lib, not the Workbench's own open/save paths; the wrong-key classification, the tree build and `ComputeStateHash` live inside `MainWindow` and are carried to WB-0040, whose split extracts them as testable classes.\n"
 }

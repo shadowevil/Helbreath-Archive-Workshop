@@ -4,6 +4,8 @@ VisualStudioVersion = 17.0.31903.59
 MinimumVisualStudioVersion = 10.0.40219.1
 Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Hba.Workbench", "src\Hba.Workbench\Hba.Workbench.csproj", "{B2C4D6E8-0004-4A5B-8C7D-400000000001}"
 EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Hba.Workbench.Tests", "src\Hba.Workbench.Tests\Hba.Workbench.Tests.csproj", "{F1A2B3C4-0005-4D6E-9F70-500000000001}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -14,6 +16,10 @@ Global
 		{B2C4D6E8-0004-4A5B-8C7D-400000000001}.Debug|Any CPU.Build.0 = Debug|Any CPU
 		{B2C4D6E8-0004-4A5B-8C7D-400000000001}.Release|Any CPU.ActiveCfg = Release|Any CPU
 		{B2C4D6E8-0004-4A5B-8C7D-400000000001}.Release|Any CPU.Build.0 = Release|Any CPU
+		{F1A2B3C4-0005-4D6E-9F70-500000000001}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{F1A2B3C4-0005-4D6E-9F70-500000000001}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{F1A2B3C4-0005-4D6E-9F70-500000000001}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{F1A2B3C4-0005-4D6E-9F70-500000000001}.Release|Any CPU.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

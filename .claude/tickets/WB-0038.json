@@ -1,17 +1,17 @@
 {
   "id": "WB-0038",
   "summary": "Explorer tree builds every node at open; build folders lazily on expand",
-  "status": "open",
+  "status": "wont_do",
   "severity": "medium",
   "owner_area": "ui",
-  "target_patch": "backlog",
+  "target_patch": "wb-17",
   "tags": [
     12,
     16
   ],
   "author": "pm",
   "created": "2026-10-31T22:18:17Z",
-  "updated": "2026-10-31T22:18:17Z",
+  "updated": "2026-10-31T22:52:21Z",
   "links": {
     "commits": [],
     "files": [
@@ -19,5 +19,5 @@
     ],
     "tickets": []
   },
-  "body": "From an external evaluation the user relayed on 2026-10-31 (\"The explorer tree builds every node up front, which would be slow with about 25,000 entries\"); the user asked for it to be filed and worked.\n\nFound (read, not run): `LoadArchive` calls `BuildInto(root.Children, owner)` (src/Hba.Workbench/MainWindow.axaml.cs:794), which creates a `TreeNode` for every folder and entry when the archive opens. Not yet measured at 25k entries.\n\nAsk:\n1. Measure first: open time and tree build time on a synthetic archive of about 25,000 entries in nested folders (fixture made in scratch, not committed), before any change.\n2. Build children only when a folder is first expanded (placeholder child so the expander shows), keeping selection, rename, add, delete, reveal-by-path (MCP `select_entry` must still find and expand a deep entry) and the `[encrypted]` / dirty markers working.\n3. Measure again with the same fixture.\n\n**Done when:** before/after numbers recorded on this ticket (measured), every tree operation above verified over MCP, and the MCP tool contract unchanged.\n"
+  "body": "From an external evaluation the user relayed on 2026-10-31 (\"The explorer tree builds every node up front, which would be slow with about 25,000 entries\"); the user asked for it to be filed and worked.\n\nFound (read, not run): `LoadArchive` calls `BuildInto(root.Children, owner)` (src/Hba.Workbench/MainWindow.axaml.cs:794), which creates a `TreeNode` for every folder and entry when the archive opens. Not yet measured at 25k entries.\n\nAsk:\n1. Measure first: open time and tree build time on a synthetic archive of about 25,000 entries in nested folders (fixture made in scratch, not committed), before any change.\n2. Build children only when a folder is first expanded (placeholder child so the expander shows), keeping selection, rename, add, delete, reveal-by-path (MCP `select_entry` must still find and expand a deep entry) and the `[encrypted]` / dirty markers working.\n3. Measure again with the same fixture.\n\n**Done when:** before/after numbers recorded on this ticket (measured), every tree operation above verified over MCP, and the MCP tool contract unchanged.\n\n**Measured first, 2026-10-31 (test, Debug build at master a87532d, port 4010, 5 runs each, min / median / max, ms):**\n\n| Fixture (25,000 entries unless noted) | open_archive | worst get_state during open | select_entry (last entry) | worst get_state during select |\n| --- | --- | --- | --- | --- |\n| nested 25 x 40 x 25 | 83.0 / 97.7 / 112.1 | 48.1 / 73.3 / 94.1 | 3.5 / 24.4 / 29.1 | 28.4 / 39.0 / 41.5 |\n| flat, 1 folder x 25,000 | 74.8 / 82.7 / 170.8 | 48.2 / 51.7 / 111.8 | 3.1 / 15.3 / 43.2 | 29.9 / 39.8 / 40.4 |\n| 5 folders x 5,000 | 61.0 / 78.9 / 103.6 | 28.6 / 49.1 / 56.4 | 5.8 / 14.6 / 18.2 | 37.9 / 40.5 / 41.3 |\n| entities.hba, 1,371 entries, 105 MB | 9.6 / 12.7 / 38.6 | 26.5 / 27.6 / 29.2 | 5.8 / 23.7 / 75.9 | - |\n\nIdle get_state latency is about 25 ms (the server's floor), so the whole open including the eager tree build costs the UI roughly 25-70 ms at 25,000 entries, and the select stall does not grow with sibling count. Fixtures and scripts: `.claude/scratch/test/WB-0038/` (generator `gen/`, `setup.py`, `measure.py`, `measure2.py`).\n\n**Closed as wont_do, 2026-10-31 (PM):** the eager build is not slow at 25,000 entries, so lazy building has no measured benefit and would add risk to reveal-by-path, rename and the markers. Unverified: the on-screen cost of expanding a folder of 25,000 siblings by hand (the MCP tools do not report tree realization); that is a TreeView virtualization question, not eager building, and gets its own ticket if it is ever seen.\n"
 }

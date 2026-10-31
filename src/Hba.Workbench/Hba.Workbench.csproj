@@ -42,4 +42,9 @@
     <Folder Include="Properties\PublishProfiles\" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- src/Hba.Workbench.Tests tests the window-free internals (KeyStore, DestPath). -->
+    <InternalsVisibleTo Include="Hba.Workbench.Tests" />
+  </ItemGroup>
+
 </Project>
