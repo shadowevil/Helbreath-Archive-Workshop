@@ -134,23 +134,6 @@ public partial class MainWindow
 
     // --- per-frame image + frame-table I/O -------------------------------------------
 
-    // Crops a frame's rectangle out of the sheet's straight-RGBA pixels into a tight W*H*4 buffer.
-    private static byte[] CropFrameRgba(byte[] sheet, int sheetW, int sheetH, Frame f)
-    {
-        var dst = new byte[f.W * f.H * 4];
-        Pixels.CopyRect(sheet, sheetW, sheetH, f.X, f.Y, dst, f.W, f.H, 0, 0, f.W, f.H);
-        return dst;
-    }
-
-    // Writes a W*H*4 buffer into a copy of the sheet at the frame's position, returning the new
-    // pixels (never mutates the original array - undo snapshots share it by reference).
-    private static byte[] SheetWithFrameReplaced(byte[] sheet, int sheetW, int sheetH, Frame f, byte[] src)
-    {
-        var dst = (byte[])sheet.Clone();
-        Pixels.CopyRect(src, f.W, f.H, 0, 0, dst, sheetW, sheetH, f.X, f.Y, f.W, f.H);
-        return dst;
-    }
-
     private (bool Ok, string Msg) ExtractFrameCore(Entry entry, int index, string destFile, string? format)
     {
         if (entry.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
@@ -171,7 +154,7 @@ public partial class MainWindow
             : BitmapUtil.NormalizeImageFormat(format ?? _settings.ExtractImageFormat);
         try
         {
-            byte[] encoded = BitmapUtil.EncodeRgba(CropFrameRgba(entry.Raw, w, h, f), f.W, f.H, fmt);
+            byte[] encoded = BitmapUtil.EncodeRgba(SheetMath.CropFrameRgba(entry.Raw, w, h, f), f.W, f.H, fmt);
             System.IO.File.WriteAllBytes(destFile, encoded);
         }
         catch (System.Exception ex) { return (false, $"extract failed: {ex.Message}"); }
@@ -197,7 +180,7 @@ public partial class MainWindow
             return (false, $"image is {iw}x{ih} but frame {index} is {f.W}x{f.H} - the replacement must match the frame size exactly.");
         }
         PushUndoFor(entry, false);
-        entry.Raw = SheetWithFrameReplaced(entry.Raw, w, h, f, rgba);
+        entry.Raw = SheetMath.SheetWithFrameReplaced(entry.Raw, w, h, f, rgba);
         entry.ContentHash = Hba.Core.Hashing.HashContent(entry.Raw);
         MarkDirty(owner);
         if (ReferenceEquals(_currentEntry, entry))

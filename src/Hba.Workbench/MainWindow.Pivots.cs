@@ -36,7 +36,7 @@ public partial class MainWindow
     private void AutoRectangle(TreeNode node) =>
         OnEntryNode(node, (e, o) => StatusText.Text = ApplyAutoRectangle(e, o).Msg);
 
-    // Detects frame rectangles from the entry's pixels (see DetectRectangles) and installs them,
+    // Detects frame rectangles from the entry's pixels (see SheetMath.DetectRectangles) and installs them,
     // promoting a plain image to a spritesheet so the frames have a home (pixels unchanged). Shared
     // by the context menu and the auto_rectangle automation tool. Returns (ok, message).
     private (bool Ok, string Msg) ApplyAutoRectangle(Entry entry, OpenArchive owner)
@@ -48,7 +48,7 @@ public partial class MainWindow
 
         PushUndoFor(entry, false);
         // Skip pixels already covered by existing frames so re-running only finds NEW regions.
-        var frames = DetectRectangles(entry.Raw, w, h, entry.Sheet?.Frames);
+        var frames = SheetMath.DetectRectangles(entry.Raw, w, h, entry.Sheet?.Frames);
 
         if (entry.Type == EntryType.Image)
         {
@@ -169,21 +169,21 @@ public partial class MainWindow
             var f = sheet.Frames[i];
             double t = n == 1 ? 0 : (double)i / (n - 1); // linear easing
             double refY = fromY + (toY - fromY) * t;
-            f.PivotY = ClampPivot(System.Math.Round(refY - f.H * k, System.MidpointRounding.ToEven));
+            f.PivotY = SheetMath.ClampPivot(System.Math.Round(refY - f.H * k, System.MidpointRounding.ToEven));
             if (travelX)
             {
                 // Same treatment horizontally, referenced to the frame's centre column (the only
                 // sensible horizontal analogue of the vertical anchor).
                 double refX = x0 + (x1 - x0) * t;
-                f.PivotX = ClampPivot(System.Math.Round(refX - f.W * 0.5, System.MidpointRounding.ToEven));
+                f.PivotX = SheetMath.ClampPivot(System.Math.Round(refX - f.W * 0.5, System.MidpointRounding.ToEven));
             }
             else if (mode is "centre" or "center")
             {
-                f.PivotX = ClampPivot(-System.Math.Round(f.W / 2.0, System.MidpointRounding.ToEven));
+                f.PivotX = SheetMath.ClampPivot(-System.Math.Round(f.W / 2.0, System.MidpointRounding.ToEven));
             }
             else if (mode == "constant")
             {
-                f.PivotX = ClampPivot(constantX!.Value);
+                f.PivotX = SheetMath.ClampPivot(constantX!.Value);
             }
             // "keep" leaves PivotX untouched.
             sheet.Frames[i] = f;
@@ -195,110 +195,5 @@ public partial class MainWindow
         string xNote = travelX ? $"x {x0:0.##}->{x1:0.##}" : $"horizontal {mode}";
         return (true, $"Distributed pivots over {n} frame{(n == 1 ? "" : "s")}: {anchor} anchor {fromY:0.##}->{toY:0.##}, {xNote}. " +
                       $"Frame 0 pivot ({first.PivotX},{first.PivotY}) -> frame {n - 1} pivot ({last.PivotX},{last.PivotY}).");
-    }
-
-    private static short ClampPivot(double v) => (short)System.Math.Clamp(v, -32768, 32767);
-
-    // Groups an image's non-transparent (alpha > 0) pixels into frame rectangles. Touching pixels
-    // (8-connected) form one group with a tight bounding box; any two boxes that overlap are then
-    // merged into their union until none intersect. Frames come back in reading order (top-to-bottom,
-    // then left-to-right). Assumes rgba is straight RGBA8, w*h*4 bytes. Pixels already covered by a
-    // frame in `ignore` are skipped, so re-running only turns up regions not yet framed.
-    private static List<Frame> DetectRectangles(byte[] rgba, int w, int h, IReadOnlyList<Frame>? ignore = null)
-    {
-        // First pass: flood-fill connected components of set pixels, tracking each one's bounds.
-        // Boxes are inclusive (X1/Y1 are the last set column/row).
-        var boxes = new List<(int X0, int Y0, int X1, int Y1)>();
-        var visited = new bool[w * h];
-        if (ignore is not null)
-        {
-            foreach (var f in ignore)
-            {
-                int fx0 = System.Math.Clamp(f.X, 0, w), fy0 = System.Math.Clamp(f.Y, 0, h);
-                int fx1 = System.Math.Clamp(f.X + f.W, 0, w), fy1 = System.Math.Clamp(f.Y + f.H, 0, h);
-                for (int yy = fy0; yy < fy1; yy++)
-                {
-                    for (int xx = fx0; xx < fx1; xx++)
-                    {
-                        visited[yy * w + xx] = true; // pre-mark existing-frame pixels as consumed
-                    }
-                }
-            }
-        }
-        var stack = new Stack<int>();
-        for (int start = 0; start < visited.Length; start++)
-        {
-            if (visited[start] || rgba[start * 4 + 3] == 0)
-            {
-                continue;
-            }
-            int minX = w, minY = h, maxX = -1, maxY = -1;
-            visited[start] = true;
-            stack.Push(start);
-            while (stack.Count > 0)
-            {
-                int p = stack.Pop();
-                int px = p % w, py = p / w;
-                if (px < minX) minX = px;
-                if (px > maxX) maxX = px;
-                if (py < minY) minY = py;
-                if (py > maxY) maxY = py;
-                for (int dy = -1; dy <= 1; dy++)
-                {
-                    int ny = py + dy;
-                    if (ny < 0 || ny >= h) continue;
-                    for (int dx = -1; dx <= 1; dx++)
-                    {
-                        int nx = px + dx;
-                        if ((dx == 0 && dy == 0) || nx < 0 || nx >= w) continue;
-                        int np = ny * w + nx;
-                        if (!visited[np] && rgba[np * 4 + 3] != 0)
-                        {
-                            visited[np] = true;
-                            stack.Push(np);
-                        }
-                    }
-                }
-            }
-            boxes.Add((minX, minY, maxX, maxY));
-        }
-
-        // Second pass: fuse overlapping boxes (separate groups can still share bounding-box area).
-        // Each merge grows a box and can create a new overlap, so sweep until a full pass is clean.
-        bool mergedAny = true;
-        while (mergedAny)
-        {
-            mergedAny = false;
-            for (int i = 0; i < boxes.Count; i++)
-            {
-                for (int j = i + 1; j < boxes.Count; j++)
-                {
-                    var a = boxes[i];
-                    var b = boxes[j];
-                    if (a.X0 <= b.X1 && b.X0 <= a.X1 && a.Y0 <= b.Y1 && b.Y0 <= a.Y1)
-                    {
-                        boxes[i] = (System.Math.Min(a.X0, b.X0), System.Math.Min(a.Y0, b.Y0),
-                                    System.Math.Max(a.X1, b.X1), System.Math.Max(a.Y1, b.Y1));
-                        boxes.RemoveAt(j);
-                        j--; // re-test the enlarged box against the rest
-                        mergedAny = true;
-                    }
-                }
-            }
-        }
-
-        boxes.Sort((a, b) => a.Y0 != b.Y0 ? a.Y0 - b.Y0 : a.X0 - b.X0);
-        var frames = new List<Frame>(boxes.Count);
-        foreach (var b in boxes)
-        {
-            frames.Add(new Frame
-            {
-                X = (ushort)b.X0,
-                Y = (ushort)b.Y0,
-                W = (ushort)(b.X1 - b.X0 + 1),
-                H = (ushort)(b.Y1 - b.Y0 + 1),
-            });
-        }
-        return frames;
     }
 }

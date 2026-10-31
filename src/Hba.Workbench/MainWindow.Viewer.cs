@@ -17,6 +17,8 @@ namespace Hba.Workbench;
 
 public partial class MainWindow
 {
+    // --- editor tab / viewers --------------------------------------------------------
+
     // Opens a non-blocking playback window for the spritesheet currently on screen, cycling its
     // frames at a user-set frame duration. Requires a spritesheet with frames and real pixel data.
     private void OnViewAnimation(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
@@ -93,8 +95,6 @@ public partial class MainWindow
             ShowEntry(entry, node.Owner);
         }
     }
-
-    // --- editor tab / viewers --------------------------------------------------------
 
     // The viewer is built in two halves. ShowEntry sets the tab and breadcrumb at once; an entry whose
     // payload is still on disk is then decoded (and an image's display bitmap built) on the thread

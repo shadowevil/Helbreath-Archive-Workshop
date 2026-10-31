@@ -1,18 +1,18 @@
 {
   "id": "WB-0043",
   "summary": "MCP doc tool counts stale: doc says 46 Full, tools/list returns 48",
-  "status": "open",
+  "status": "done",
   "severity": "low",
   "owner_area": "automation",
-  "target_patch": "next",
+  "target_patch": "wb-19",
   "tags": [],
   "author": "test",
   "created": "2026-10-31T23:04:29Z",
-  "updated": "2026-10-31T23:04:29Z",
+  "updated": "2026-10-31T23:23:15Z",
   "links": {
     "commits": [],
     "files": [],
     "tickets": []
   },
-  "body": "hba-workbench-mcp.md section 1 says Observe = 20 tools and Full = 46 tools. The running Debug build (branch wb-18-split-mainwindow, Integration/ untouched) answers tools/list in Full mode with 48 tools. Every one of the 48 names appears in the doc (checked by name), so only the stated counts are stale. Not caused by the WB-0040 split. Observe count not re-measured.\n\nDone when: the doc's tool counts match tools/list in each mode (or the counts are removed in favour of a pointer to tools/list).\n"
+  "body": "hba-workbench-mcp.md section 1 says Observe = 20 tools and Full = 46 tools. The running Debug build (branch wb-18-split-mainwindow, Integration/ untouched) answers tools/list in Full mode with 48 tools. Every one of the 48 names appears in the doc (checked by name), so only the stated counts are stale. Not caused by the WB-0040 split. Observe count not re-measured.\n\nDone when: the doc's tool counts match tools/list in each mode (or the counts are removed in favour of a pointer to tools/list).\n\n**Done, 2026-10-31:** doc says 48 (Full) and 20 (Observe); `tools/list` measured 48 and 20 on the Debug build by `test`. `add_key` staying Observe is deliberate: `open_archive` with a keyfile (Observe) already adds keys and nothing touches disk; rename and remove stay Full.\n"
 }

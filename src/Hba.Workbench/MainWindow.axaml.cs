@@ -22,6 +22,7 @@ public partial class MainWindow : Window
     private readonly Bitmap _imageIcon;
     private readonly Bitmap _soundIcon;
     private readonly Bitmap _fontIcon;
+    private readonly TreeIcons _treeIcons; // the explorer's row icons, handed to ArchiveTree
 
     // One entry per opened archive; the tree shows each as its own expandable root, like a
     // VSCode multi-root workspace.
@@ -61,6 +62,7 @@ public partial class MainWindow : Window
         _imageIcon = LoadAsset("image_icon.png");
         _soundIcon = LoadAsset("sound_icon.png");
         _fontIcon = LoadAsset("font_icon.png");
+        _treeIcons = new TreeIcons(_jsonIcon, _imageIcon, _soundIcon, _fontIcon);
 
         Icon = new WindowIcon(_hbaIcon);
         AppIcon.Source = _hbaIcon;
