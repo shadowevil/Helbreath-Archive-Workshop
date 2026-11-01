@@ -1,0 +1,30 @@
+{
+  "id": "WB-0062",
+  "summary": "audio_control state returns ok:true for an undecodable entry; seek on stopped/at-end leaves paused",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "automation",
+  "target_patch": "next",
+  "tags": [],
+  "author": "test",
+  "created": "2026-11-01T21:35:12Z",
+  "updated": "2026-11-01T21:36:26Z",
+  "links": {
+    "commits": [
+      "c4696b0"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "WB-0060"
+    ]
+  },
+  "body": "Found while verifying WB-0060 over MCP (Debug build, port 4010).\n\n**Observed**\n1. `audio_control {action:\"state\"}` on an undecodable entry (crafted `bad.m4a`) replies `{ok:true, message:\"state: cannot play aac (mp4): ...\", audio:{..., state:\"stopped\", error:\"cannot play aac (mp4): Windows Media Foundation refused it (0xC00D36E5 ...)\"}}` with `isError:false`. The brief and `tools-observe.md` say every failure is `{ok:false,error}`; `play` on the same entry does return `{ok:false,error}` + `isError:true`. Either `state` should refuse too, or the docs should say `state` reports the failure in `audio.error` with `ok:true`.\n2. `seek` on a stopped player (Ogg Vorbis entry whose 0.36 s clip had ended) replied `state:\"paused\"` at the seek position; `seek` to exactly the duration on Opus also leaves `state:\"paused\"` at 2.02 s (no throw), and a following `play` goes `playing` then `stopped` at 0. Possibly intended; confirm and document.\n\n**Done when**: (1) `state` and the docs agree on the failure shape; (2) the seek-while-stopped and seek-to-end states are documented or changed.\n",
+  "comments": [
+    {
+      "author": "automation",
+      "at": "2026-11-01T21:36:01Z",
+      "body": "Documented as intended in hba-workbench-mcp/tools-observe.md and the audio_control tool description: (1) `state` is a query and answers ok:true with the reason in audio.error; only play/pause/stop/seek return ok:false. (2) seek on a stopped or finished player leaves state paused at the new position. Not closed: `done` needs a commit link and nothing is committed yet; PM to close after the commit."
+    }
+  ]
+}
