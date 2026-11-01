@@ -40,9 +40,13 @@ public partial class MainWindow
             return (false, "Select a spritesheet with frames to view its animation.");
         }
         int w = sheet.SheetW, h = sheet.SheetH;
-        if (w <= 0 || h <= 0 || entry.Raw.Length != w * h * 4)
+        if (w <= 0 || h <= 0 || (long)entry.RawSize != (long)w * h * 4)
         {
             return (false, "This spritesheet has no viewable pixel data.");
+        }
+        if (!TryReadPayload(entry, out byte[] raw, out string readError))
+        {
+            return (false, readError);
         }
 
         var backdropNames = new[] { "Dark", "Light", "Grey" };
@@ -52,7 +56,7 @@ public partial class MainWindow
 
         // Only one animation window at a time - reopen it for the current entry.
         _animationWindow?.Close();
-        var window = new AnimationWindow(BitmapUtil.FromRgbaImmutable(entry.Raw, w, h), entry.Raw, sheet.Frames, name, backdrop);
+        var window = new AnimationWindow(BitmapUtil.FromRgbaImmutable(raw, w, h), raw, sheet.Frames, name, backdrop);
         _animationWindow = window;
         window.Closed += (_, _) => { if (ReferenceEquals(_animationWindow, window)) _animationWindow = null; };
         window.Show(this);
@@ -123,6 +127,52 @@ public partial class MainWindow
     // other than an entry (the manifest, a placeholder).
     private void SupersedeView() => _viewGeneration++;
 
+    // The entry whose view last failed to read, and why (ShowReadError); see CurrentEntryReadError.
+    private Entry? _readErrorEntry;
+    private string? _readError;
+
+    // The read-failure reason for the entry currently shown: non-null only while the current entry's
+    // view failed to read (its payload is corrupt on disk, ...). Null after a successful view, a new
+    // selection, a delete, a reload or a close. UI thread. Automation words frame-tool errors with it
+    // (WB-0025).
+    internal string? CurrentEntryReadError =>
+        _currentEntry is { } cur && ReferenceEquals(cur, _readErrorEntry) ? _readError : null;
+
+    // Tears the viewer down to `placeholder` and forgets the current entry: nothing on screen and no
+    // current entry (get_state omits it), so no stale text or Entry survives a delete, reload or close
+    // (WB-0024). A decode still running for the old view is superseded.
+    private void ClearCurrentView(string placeholder)
+    {
+        SupersedeView(); // a decode still running for it must not bring the view back
+        if (_animationWindow is not null)
+        {
+            _animationWindow.Close();
+            _animationWindow = null;
+        }
+        _currentEntry = null;
+        _currentCanvas = null;
+        _currentFrameEditor = null;
+        _readErrorEntry = null;
+        _readError = null;
+        BreadcrumbActions.Content = null;
+        TabStrip.IsVisible = false;
+        Breadcrumb.IsVisible = false;
+        ShowPlaceholder(placeholder);
+    }
+
+    // True when `e` is still an entry of `owner`'s archive (the same Entry object at its path).
+    private static bool HoldsEntry(OpenArchive owner, Entry e) => ReferenceEquals(owner.Archive.Find(e.Path), e);
+
+    // After a structural edit of `owner`: a current entry that is no longer in any open archive (it
+    // was deleted, or replaced by an add at the same path) is cleared from the viewer.
+    private void ForgetRemovedCurrentEntry()
+    {
+        if (_currentEntry is { } cur && !_open.Any(o => HoldsEntry(o, cur)))
+        {
+            ClearCurrentView(_open.Count == 0 ? "Open a .hba archive to browse its contents." : "Select an entry to inspect it.");
+        }
+    }
+
     private void ShowEntry(Entry entry, OpenArchive? owner) => ShowEntry(entry, owner, null);
 
     // `whenShown` runs once this entry's view is on screen (before CurrentViewTask completes), and
@@ -152,6 +202,8 @@ public partial class MainWindow
         _currentCanvas = null;
         _currentFrameEditor = null;
         _currentEntry = entry;
+        _readErrorEntry = null; // a new view: any earlier read failure no longer describes the screen
+        _readError = null;
         BreadcrumbActions.Content = null;
 
         if (entry.IsMaterialized)
@@ -280,6 +332,8 @@ public partial class MainWindow
         _currentCanvas = null;
         _currentFrameEditor = null;
         BreadcrumbActions.Content = null;
+        _readErrorEntry = entry;
+        _readError = ex.Message;
         ShowPlaceholder($"Could not read {entry.Path}: {ex.Message}");
         StatusText.Text = $"Could not read {entry.Path}: {ex.Message}";
     }
@@ -375,6 +429,7 @@ public partial class MainWindow
         {
             // Interactive frame edits snapshot for undo; right-click raises the canvas frame menu.
             canvas.BeforeEdit += coalesce => PushUndoFor(entry, coalesce);
+            canvas.CanEdit = () => ExtractBusy(owner) is null; // no edits while extract_all reads it
             canvas.FrameContextRequested += frameIdx => OpenCanvasContextMenu(entry, owner, frameIdx);
 
             root.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
@@ -390,7 +445,16 @@ public partial class MainWindow
             };
             root.Children.Add(splitter);
 
-            var editor = new FrameEditorView(canvas, entry, () => SaveOwner(owner), () => { MarkDirty(owner); _animationWindow?.RefreshFrames(); }, coalesce => PushUndoFor(entry, coalesce));
+            var editor = new FrameEditorView(canvas, entry, () => SaveOwner(owner), () => { MarkDirty(owner); _animationWindow?.RefreshFrames(); },
+                coalesce =>
+                {
+                    if (ExtractBusy(owner) is not null)
+                    {
+                        return false; // refused while extract_all reads the archive
+                    }
+                    PushUndoFor(entry, coalesce);
+                    return true;
+                });
             editor[Grid.RowProperty] = 2;
             root.Children.Add(editor);
             _currentFrameEditor = editor;
@@ -451,6 +515,20 @@ public partial class MainWindow
             editor.Document = new AvaloniaEdit.Document.TextDocument(text);
             if (owner is not null)
             {
+                // Read-only while extract_all reads the archive, editable again when it finishes: no
+                // keystroke is accepted that could not be written back (OpenArchive.ExtractingChanged).
+                void SyncReadOnly()
+                {
+                    editor.IsReadOnly = owner.Extracting;
+                    if (owner.Extracting && ReferenceEquals(_currentEntry, entry))
+                    {
+                        StatusText.Text = $"{owner.BaseName} is being extracted; the text is read-only until it finishes.";
+                    }
+                }
+                editor.IsReadOnly = owner.Extracting;
+                // Subscribed only while on screen, so a replaced view is not kept alive by the owner.
+                editor.AttachedToVisualTree += (_, _) => { owner.ExtractingChanged += SyncReadOnly; SyncReadOnly(); };
+                editor.DetachedFromVisualTree += (_, _) => owner.ExtractingChanged -= SyncReadOnly;
                 editor.Document.TextChanged += (_, _) =>
                 {
                     entry.Raw = System.Text.Encoding.UTF8.GetBytes(editor.Document.Text);
@@ -477,7 +555,7 @@ public partial class MainWindow
             // Editable, with a Save affordance (and Ctrl+S) that writes the text back.
             void SaveText()
             {
-                if (owner is null)
+                if (owner is null || ExtractBusy(owner) is not null)
                 {
                     return;
                 }

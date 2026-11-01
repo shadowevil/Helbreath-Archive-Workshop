@@ -79,7 +79,7 @@ settings pane (that pane is for remote/OAuth connectors); project MCP servers su
 |------|------------------|
 | **Off** | Server stopped. |
 | **Observe** | Read + navigate + screenshots (20 tools). No content changes, no disk writes. |
-| **Full** | Everything, incl. edit/save/delete/extract (48 tools). |
+| **Full** | Everything, incl. edit/save/delete/extract (50 tools). |
 
 Mutation tools are **hidden and refused** in Observe (`tools/list` shows only what the current mode
 allows; calling a higher-mode tool returns a JSON-RPC error). Check the mode with `ping` or
@@ -100,17 +100,17 @@ returns image blocks unless you pass `destFile`.
 |------|------|---------|
 | `ping` | — | Health + version + current mode. **A closed Workbench cannot answer:** nothing listens, so the client itself fails (`ECONNREFUSED`, or `MCP server "hba-workbench" is not connected`) before any Workbench code runs. Treat that as "not running" (an expected answer, not a fault) and start it with `--mcp` (§1). |
 | `get_state` | — | **Primary "eyes":** open archives (path, dirty, count, `saving`, `baselineLevel`, `encrypted`, `keyId`), active archive, current entry, selected frame, open windows, settings. `archives[].baselineLevel` is the compression level that archive is assumed stored at (the setting when it was opened/reloaded, then each successful save's level): when it differs from `settings.compressionLevel`, the next save recompresses the whole archive. `archives[].encrypted` is `true` when the archive is encrypted (it is open, so the key passed the open check). `archives[].keyId` is the key-store id (`list_keys`) of the key that opened it; absent for a plain archive or once that key has been removed. |
-| `list_entries` | `archive?`, `includeFrames?` | All entries: path, type, sizes, flags, dimensions (no decode). `includeFrames:true` also returns every sheet's **full frame table** — audits a whole archive's pivots in one call instead of a `get_frames` per sheet. |
-| `get_entry` | `path`, `includeText?` | One entry's details; text for data/json; frame table for sheets. |
-| `get_frames` | `path?` | Frame table `[{index,x,y,w,h,pivotX,pivotY}]` (defaults to current sheet). A bad path returns `{ok:false,error}` + `isError`, never a bare null. |
+| `list_entries` | `archive?`, `includeFrames?`, `prefix?`, `offset?`, `limit?` | Entries: path, type, sizes, flags, dimensions (no decode). **Without `archive` it lists EVERY open archive** and each entry carries an `archive` field (that archive's full path, the value to pass back as `archive`); with `archive` it lists that one, untagged. **Shape changes to know:** an unknown or ambiguous `archive` is now `{ok:false,error}` (it used to return `[]`), and the no-`archive` call now spans all open archives. `prefix` keeps one folder (`sprites` or `sprites/`, not `sprites2/`). With none of `prefix`/`offset`/`limit` the reply is the bare entry array; with any of them it is `{total, offset, count, entries}`, `total` being the match count after the prefix filter, so page until `offset+count >= total` (a 500k-entry archive is 85 MB in one reply, page it). Only the returned page is described. `includeFrames:true` also returns every sheet's **full frame table** — audits a whole archive's pivots in one call instead of a `get_frames` per sheet. |
+| `get_entry` | `path`, `archive?`, `includeText?`, `offset?`, `maxChars?` | One entry's details; text for data/json; frame table for sheets. With `includeText`, `text` is at most `maxChars` (default 200000) UTF-16 characters from `offset` (default 0), plus `truncated` (text remains after the slice), `totalChars`, `textOffset` and, when truncated, `nextOffset`: read a long text by repeating with `offset = nextOffset` and concatenating (a slice never ends inside a surrogate pair). `maxChars` must be at least 1. A slice never starts or ends inside a surrogate pair (it widens or narrows to keep the pair whole), and `textOffset` reports where it really started. The old in-band `...(+N more chars)` marker is **gone**; `truncated` replaces it, so `text` is always an exact slice. |
+| `get_frames` | `path?`, `archive?` | Frame table `[{index,x,y,w,h,pivotX,pivotY}]` (defaults to current sheet). A bad path returns `{ok:false,error}` + `isError`, never a bare null. |
 | `screenshot` | `target?`, `destFile?` | PNG of `main` (default) / `animation` / `all` / a window-title substring. `destFile` **writes to disk** and returns `{ok,files:[{path,width,height}]}` instead of inline base64 — it is a disk write, so it needs **Full** mode, the path must be absolute and end in `.png`, and missing parent folders are created. |
-| `open_archive` | `path`, `keyPath?` | Open a `.hba` from disk (this is how you open files). Without `keyPath` an encrypted archive is tried against the instance's stored keys (`list_keys`); with `keyPath` (a 32-byte keyfile) only that key is tried, and it joins the store only if it opens the archive. It never prompts, and a refused open adds nothing to the workspace or the store. See the encrypted-archives gotcha below. |
+| `open_archive` | `path`, `keyPath?` | Open a `.hba` from disk (this is how you open files). A refusal because an interrupted save left `.tmp` files adds `pendingSaveFiles: [paths]` to the `{ok:false,error}` reply; `finish_save` finishes it. Without `keyPath` an encrypted archive is tried against the instance's stored keys (`list_keys`); with `keyPath` (a 32-byte keyfile) only that key is tried, and it joins the store only if it opens the archive. It never prompts, and a refused open adds nothing to the workspace or the store. See the encrypted-archives gotcha below. |
 | `list_keys` | — | The instance key store: `{keys:[{id,name,fingerprint,source,usedBy:[archive paths]}]}`. In memory only, starts empty in every instance. Key bytes are never returned. |
 | `add_key` | `path`, `name?` | Add a 32-byte keyfile to the store without opening anything. Returns `{ok:true,added,message,key:{...}}`; `added:false` and the existing entry if those key bytes were already stored. Fails (`ok:false`) if the file is unreadable or not 32 bytes. |
-| `close_archive` | `path` | Close by full path or base name (refuses if unsaved). Releases the archive's file handles, so the file can be renamed or deleted from outside afterwards. |
+| `close_archive` | `path`, `force?` | Close by full path or base name (refuses if unsaved, naming the remedy: `save_archive` first, or `force:true` to discard, which needs Full mode). Releases the archive's file handles, so the file can be renamed or deleted from outside afterwards. |
 | `reload_archive` | `archive?`, `force?` | Re-open from disk, replacing the in-memory copy — the direct save-verification read (validates the trailer at open, and each entry's content hash as it decodes). Refuses if dirty unless `force` (Full only). The replaced copy's file handles are released, and `baselineLevel` is reset to the current `compressionLevel` setting. Gotcha: a reload is refused if the archive is closed, saving, or edited while the reload runs, and the error says which. |
 | `quit` | `force?` | Graceful app exit — the ONLY sanctioned way to close the app (never taskkill). Refuses while a save is writing; refuses on unsaved changes unless `force` (Full only). Window closes ~0.4 s after the reply. |
-| `select_entry` | `path` | Show an entry in the viewer (like clicking it). |
+| `select_entry` | `path`, `archive?` | Show an entry in the viewer (like clicking it). |
 | `select_frame` | `index` | Select a frame of the current spritesheet. |
 | `get_selection` | — | Frame indices currently multi-selected on the canvas. |
 | `select_frames` | `indices` | Set the canvas multi-selection (programmatic Ctrl+click). |
@@ -128,26 +128,28 @@ returns image blocks unless you pass `destFile`.
 | `update_frame` | `index`,`x?`,`y?`,`w?`,`h?`,`pivotX?`,`pivotY?` | Change fields of a frame (omitted = unchanged). |
 | `remove_frame` | `index` | Remove a frame. |
 | `center_pivot` | `index?` | Snap a frame's pivot to its centre. |
-| `center_all_pivots` | `path?` | Snap **every** frame's pivot to its centre (defaults to the current sheet). |
-| `distribute_pivots` | `path?`, `anchor`, `fromY`, `toY`, `horizontal?`, `constantX?`, `fromX?`, `toX?`, `easing?` | **Author a whole animation's motion path in one call** — see §6. One undo step; returns the resulting frame table. |
-| `auto_rectangle` | `path?` | Auto-detect frame rectangles from the pixels (8-connected non-transparent groups, overlapping boxes merged); **additive** (skips pixels already inside a frame); promotes a plain image to a spritesheet. |
-| `combine_frames` | `indices?`, `path?` | Merge 2+ frames into one bounding-box union (pivot reset to 0,0); omit `indices` to use the current selection. |
-| `move_frame` | `index`, `to`, `path?` | Reorder a frame to a new index (move up/down = ±1, or any absolute position). |
-| `extract_frame` | `index`, `destFile`, `format?`, `path?` | Export one frame's pixels to a PNG/WebP file. `index` and `destFile` required; missing parent folders are created. |
-| `replace_frame` | `index`, `sourceFilePath`, `path?` | Replace one frame's pixels from an image (must match the frame's exact WxH). |
-| `export_frames_json` | `destFile`, `path?` | Write the frame table (dims + all frames, each with its `index`) to a JSON file — same frame shape as `get_frames`. Missing parent folders of `destFile` are created. |
-| `import_frames_json` | `sourceFilePath?`, `frames?`, `path?` | Replace the whole frame table from a JSON file **or an inline `frames` array** (no temp file). An `index` field is ignored, so `get_frames` / `export_frames_json` output feeds straight back in. |
-| `delete_all_frames` | `path?` | Remove every frame rectangle (pixels kept). |
-| `arrange_frames` | `tight?`,`columns?`,`spacing?`,`margin?`,`maxWidth?`,`maxHeight?`,`path?` | Compact the sheet: crop to frames and repack (shelf-pack or dynamic grid). |
+| `center_all_pivots` | `path?`, `archive?` | Snap **every** frame's pivot to its centre (defaults to the current sheet). |
+| `distribute_pivots` | `path?`, `anchor`, `fromY`, `toY`, `horizontal?`, `constantX?`, `fromX?`, `toX?`, `easing?`, `archive?` | **Author a whole animation's motion path in one call** — see §6. One undo step; returns the resulting frame table. |
+| `auto_rectangle` | `path?`, `archive?` | Auto-detect frame rectangles from the pixels (8-connected non-transparent groups, overlapping boxes merged); **additive** (skips pixels already inside a frame); promotes a plain image to a spritesheet. |
+| `combine_frames` | `indices?`, `path?`, `archive?` | Merge 2+ frames into one bounding-box union (pivot reset to 0,0); omit `indices` to use the current selection. |
+| `move_frame` | `index`, `to`, `path?`, `archive?` | Reorder a frame to a new index (move up/down = ±1, or any absolute position). |
+| `extract_frame` | `index`, `destFile`, `format?`, `path?`, `archive?` | Export one frame's pixels to a PNG/WebP file. `index` and `destFile` required; missing parent folders are created. |
+| `replace_frame` | `index`, `sourceFilePath`, `path?`, `archive?` | Replace one frame's pixels from an image (must match the frame's exact WxH). |
+| `export_frames_json` | `destFile`, `path?`, `archive?` | Write the frame table (dims + all frames, each with its `index`) to a JSON file — same frame shape as `get_frames`. Missing parent folders of `destFile` are created. |
+| `import_frames_json` | `sourceFilePath?`, `frames?`, `path?`, `archive?` | Replace the whole frame table from a JSON file **or an inline `frames` array** (no temp file). An `index` field is ignored, so `get_frames` / `export_frames_json` output feeds straight back in. |
+| `delete_all_frames` | `path?`, `archive?` | Remove every frame rectangle (pixels kept). |
+| `arrange_frames` | `tight?`,`columns?`,`spacing?`,`margin?`,`maxWidth?`,`maxHeight?`,`path?`,`archive?` | Compact the sheet: crop to frames and repack (shelf-pack or dynamic grid). An entry that cannot be read is refused with `<path> could not be read: <reason>`. |
 | `undo` / `redo` | — | Step the current entry's per-entry edit history. |
-| `set_entry_text` | `path`, `text` | Replace a data/json entry's text. |
+| `set_entry_text` | `path`, `text`, `archive?` | Replace a data/json entry's text. |
 | `add_file` | `entryPath`, `sourceFilePath`, `archive?` | Add a file from disk (overwrites existing path). |
-| `replace_entry` | `path`, `sourceFilePath` | Replace content in place (images decode to RGBA + update dims). |
-| `rename_entry` | `oldPath`, `newPath` | Rename/move an entry or a folder prefix. |
-| `delete_entry` | `path` | Delete an entry or a whole folder prefix. |
+| `replace_entry` | `path`, `sourceFilePath`, `archive?` | Replace content in place (images decode to RGBA; the atlas size and the stored logical size are scaled together, as in the UI). |
+| `rename_entry` | `oldPath`, `newPath`, `archive?` | Rename/move an entry or a folder prefix. |
+| `delete_entry` | `path`, `archive?` | Delete an entry or a whole folder prefix. |
 | `save_archive` | `archive?`, `recompress?` | Durable atomic write (tmp + flush + swap; a kill leaves the complete old or new file, never a torn one — see the scoping note in §5). Returns disk proof: the number of `entries` written plus each file's path, byte size, and sha256 **re-read from disk**, and `level` (the zstd level used) and `recompressed` (whether every entry was rewritten). Assert on `entries` to confirm an add/delete actually landed. Dirty clears only on success. By default unchanged entries are **copied as stored** and only new/changed ones are compressed, so a save of a big archive is fast; it recompresses **everything** when `settings.compressionLevel` differs from the archive's `baselineLevel`, or when `recompress:true` forces it. A refused save (corrupt entries) fails with `corruptEntries` — see §5. |
-| `extract_entry` | `path`, `destFile`, `format?` | Export one entry (images re-encoded png/webp; else raw). **`path` and `destFile` are both required** (declared in the schema); missing parent folders of `destFile` are created. |
-| `extract_all` | `destDir`, `archive?` | Export the whole archive to a folder (`destDir` and any missing parents are created). |
+| `extract_entry` | `path`, `destFile`, `format?`, `archive?` | Export one entry (images re-encoded png/webp; else raw). **`path` and `destFile` are both required** (declared in the schema); missing parent folders of `destFile` are created. |
+| `extract_all` | `destDir`, `archive?` | Export the whole archive to a folder (`destDir` and any missing parents are created). The decode and file writes run **off the UI thread** (the app stays responsive; `get_state` answers during it), but the reply is still sent only when the extract finishes: a very large archive can exceed your client's tool timeout while the extract keeps running, so size your timeout to the entry count (file creation costs roughly 0.4-0.5 ms per file on a Windows disk with a virus scanner, measured). Refused while a save of that archive is writing. While it runs, that archive refuses (`ok:false`, `<name> is being extracted; retry when it finishes`) every save, `close_archive`, `reload_archive` and every entry or frame change (`set_entry_text`, `replace_entry`, `rename_entry`, `delete_entry`, `add_file`, `set_split`, the frame tools, `undo`/`redo`), and `quit` refuses even with `force`. Reads (`get_entry`, `list_entries`, `extract_entry`) still work. Entry paths that would land outside `destDir` (`..`, rooted, drive-qualified, UNC) abort the extract with `ok:false`. |
+| `finish_save` | `path`, `keyPath?` | Finish an interrupted save from the `.tmp` files it left (see `open_archive`'s `pendingSaveFiles`). `path` is the primary or any file of the set. Refused while that archive is open. An encrypted set tries the stored keys, or `keyPath` (a 32-byte keyfile). Reply `{ok,message,finished,reason,swapped,removed,detail}`: `ok:true, finished:false` is a library refusal (`reason` e.g. `CurrentSetVerifies`, `NoTmp`); `ok:false` + `isError` means it could not run or errored (`reason` is then in the error reply). |
+| `set_split` | `archive`, `partSizeMB` | Set an open archive's split policy: `partSizeMB` > 0 caps each saved file at that size (extra `.hbap` parts), `0` = a single file. Pending until `save_archive` (the archive goes dirty); the global default is untouched. Refused for a negative or sub-1 MB size, or one below the smallest workable part size for the archive (the error names it) — the action a "parts too small" save refusal asks for. |
 | `set_setting` | `key`, `value` | `autoSave`(bool), `compressionLevel`(1-22), `extractImageFormat`(png/webp), `backdrop`. `compressionLevel` is the level for **new and changed** entries on save; changing it makes the next save of each open archive recompress the whole archive (compare `archives[].baselineLevel`). |
 
 ---
@@ -196,9 +198,11 @@ returns image blocks unless you pass `destFile`.
   the UI's corrupt-entries window; the list is in the reply.
 - **Unreadable entries no longer crash the UI.** Selecting an entry whose payload cannot be read shows
   `Could not read <path>: <reason>` in the viewer and the status bar (the entry stays selected, so
-  `delete_entry` / `replace_entry` still work). `select_entry` still replies `ok:true` ("Selected ...")
-  in that case, because the selection did happen; the read failure is visible in a `screenshot`, not in
-  the tool reply. To find the bad entries over MCP, attempt the save: the refusal lists them all.
+  `delete_entry` / `replace_entry` still work). `select_entry` then replies `ok:false` with
+  `current entry '<path>' could not be read: <reason>` (the entry is still selected). The frame tools
+  (`select_frame`, `select_frames`, `add_frame`, `update_frame`, ...) give the same wording while that
+  entry is current, instead of "select a spritesheet entry first." (which now means no sheet is loaded).
+  To find all the bad entries over MCP, attempt the save: the refusal lists them all.
 - **Compression level and saves.** A save is fast by default (unchanged entries are copied). To force a
   full rewrite at the current level, pass `recompress:true`; to see whether the next plain save will
   recompress anyway, compare `get_state` `archives[].baselineLevel` with `settings.compressionLevel`.
@@ -222,6 +226,9 @@ returns image blocks unless you pass `destFile`.
     entry among readable ones still opens normally.
   - `remove_key` never breaks an open archive: it keeps its own copy of the key for saving and
     `reload_archive`. `reload_archive` uses that copy and does not add to the store.
+- **Arguments are validated, not coerced.** A wrong-typed or out-of-range argument is `{ok:false,error}` naming it, e.g. `'w' must be an integer between 1 and 65535 (got -5).`, `'index' must be an integer (got the string "abc").`, `'limit' must be an integer of at least 0`. Ranges: frame `x`/`y` 0..65535, `w`/`h` 1..65535 (`update_frame` allows 0), pivots -32768..32767, `offset`/`limit` >= 0, `maxChars` >= 1, `speedMs` 5..60000; an `indices` array must hold only integers. A JSON `null` counts as not given.
+- **New entry names are refused, not normalised.** `rename_entry` `newPath` and `add_file` `entryPath` must not be blank, contain `\` or `:` or control characters, start or end with `/`, have an empty folder (`a//b`), a `.` or `..` segment, or a name with leading or trailing whitespace; the error names the argument and the problem. A blank `path` / `oldPath` is refused up front by the tools that look an entry up.
+- **Several archives open: name the archive.** Tools that take an entry `path` also take `archive` (full path or base name). Without it, a path that exists in exactly one open archive is used; a path in more than one is **refused** with `ok:false` naming the archives (never a guess); a path in none is the usual not-found. `archive` that matches no open archive is an error, and so is one that matches **several** (two open archives with the same base name): the error lists their full paths, so pass the full path. This holds for every tool that takes `archive`. `list_entries` without `archive` lists every open archive (tagged), not just the active one.
 - **Destination paths: absolute, folders created.** Every tool that writes to a caller-named location
   (`screenshot destFile`, `extract_entry`, `extract_frame`, `export_frames_json` `destFile`,
   `extract_all` `destDir`) requires an **absolute, valid** path (otherwise `{ok:false,error}`: `'destFile'

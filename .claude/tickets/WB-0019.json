@@ -1,17 +1,17 @@
 {
   "id": "WB-0019",
   "summary": "Save disk proof reads each saved file whole into memory (about 451 MB for minimaps): hash it as a stream",
-  "status": "open",
+  "status": "in_progress",
   "severity": "medium",
   "owner_area": "ui",
-  "target_patch": "next",
+  "target_patch": "wb-20",
   "tags": [
     14,
     12
   ],
   "author": "ui",
   "created": "2026-10-01T04:18:32Z",
-  "updated": "2026-10-01T04:18:32Z",
+  "updated": "2026-10-31T23:52:26Z",
   "links": {
     "commits": [],
     "files": [

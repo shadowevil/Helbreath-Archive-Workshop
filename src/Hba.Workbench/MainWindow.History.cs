@@ -19,18 +19,7 @@ public partial class MainWindow
 {
     // --- history (undo / redo) -------------------------------------------------------
 
-    // A restorable snapshot of an entry's editable state. Raw is shared by reference (it is only
-    // ever REPLACED wholesale, never mutated in place), so frame-only edits cost no pixel copy; the
-    // frame list is deep-copied because it is mutated in place.
-    private sealed class EntrySnapshot
-    {
-        public EntryType Type;
-        public byte[] Raw = System.Array.Empty<byte>();
-        public ushort SheetW, SheetH, SheetLogicalW, SheetLogicalH;
-        public List<Frame>? Frames;
-        public ImageMeta? Image;
-    }
-
+    // Snapshots are EntrySnapshot (window-free): metadata only while the payload is not resident.
     private sealed class EntryHistory
     {
         public readonly List<EntrySnapshot> Undo = new();
@@ -39,25 +28,13 @@ public partial class MainWindow
         public bool CoalesceArmed;
     }
 
-    private static ImageMeta? CloneImageMeta(ImageMeta? im) => im is null
-        ? null
-        : new ImageMeta { Width = im.Width, Height = im.Height, LogicalW = im.LogicalW, LogicalH = im.LogicalH };
-
-    private static EntrySnapshot Snapshot(Entry e) => new()
-    {
-        Type = e.Type,
-        Raw = e.Raw,
-        SheetW = e.Sheet?.SheetW ?? 0,
-        SheetH = e.Sheet?.SheetH ?? 0,
-        SheetLogicalW = e.Sheet?.LogicalW ?? 0,
-        SheetLogicalH = e.Sheet?.LogicalH ?? 0,
-        Frames = e.Sheet is { } s ? new List<Frame>(s.Frames) : null,
-        Image = CloneImageMeta(e.Image),
-    };
-
     // Records the current state of `e` for undo. `coalesce` groups a burst of rapid edits (stepper
     // spins, a drag) into one step by skipping the push when the previous one was moments ago.
-    private void PushUndoFor(Entry e, bool coalesce)
+    // `payload` is the entry's current payload when the caller already holds it: every edit that
+    // replaces the pixels passes the bytes it read, so its step can restore them even if the entry
+    // was unloaded in the meantime (an auto-save while a dialog was open). Without it the snapshot
+    // keeps the payload only when it is resident (EntrySnapshot.Take).
+    private void PushUndoFor(Entry e, bool coalesce, byte[]? payload = null)
     {
         if (!_history.TryGetValue(e, out var hist))
         {
@@ -69,7 +46,7 @@ public partial class MainWindow
             hist.Since.Restart();
             return;
         }
-        hist.Undo.Add(Snapshot(e));
+        hist.Undo.Add(EntrySnapshot.Take(e, payload));
         if (hist.Undo.Count > UndoDepth)
         {
             hist.Undo.RemoveAt(0);
@@ -93,8 +70,24 @@ public partial class MainWindow
         {
             return (false, $"Nothing to {verb.ToLowerInvariant()}.");
         }
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
         var stack = from(hist);
-        to(hist).Add(Snapshot(e));
+        if (!stack[^1].CanRestoreInto(e))
+        {
+            // A metadata-only step whose payload was replaced outside the history (Replace entry):
+            // restoring it would pair old frames / sizes with the new pixels. The steps no longer
+            // describe this entry, so its history is dropped.
+            hist.Undo.Clear();
+            hist.Redo.Clear();
+            return (false, $"Nothing to {verb.ToLowerInvariant()}: {e.Path} was replaced since that step, so its undo history was cleared.");
+        }
+        // The opposite step records the current state, with its payload read when this restore will
+        // replace it (EntrySnapshot.TakeForStep): after a save has unloaded it, a metadata-only record
+        // could never be redone.
+        to(hist).Add(EntrySnapshot.TakeForStep(e, stack[^1]));
         var snap = stack[^1];
         stack.RemoveAt(stack.Count - 1);
         hist.CoalesceArmed = false;
@@ -103,30 +96,11 @@ public partial class MainWindow
     }
 
     // Restores a snapshot into the entry. Frame-only changes are applied in place (preserving the
-    // live canvas' zoom/selection); a type or pixel change rebuilds the viewer.
+    // live canvas' zoom/selection); a type or pixel change rebuilds the viewer. Raw is touched only
+    // when the pixels differ (EntrySnapshot.RestoreInto).
     private void ApplyRestore(Entry e, OpenArchive owner, EntrySnapshot snap)
     {
-        bool pixelsChanged = !ReferenceEquals(e.Raw, snap.Raw);
-        bool typeChanged = e.Type != snap.Type;
-
-        e.Type = snap.Type;
-        e.Raw = snap.Raw;
-        e.Image = CloneImageMeta(snap.Image);
-        if (snap.Frames is not null)
-        {
-            e.Sheet ??= new SpritesheetMeta();
-            e.Sheet.SheetW = snap.SheetW;
-            e.Sheet.SheetH = snap.SheetH;
-            e.Sheet.LogicalW = snap.SheetLogicalW;
-            e.Sheet.LogicalH = snap.SheetLogicalH;
-            e.Sheet.Frames.Clear();
-            e.Sheet.Frames.AddRange(snap.Frames); // in place: keeps the list the canvas/editor hold
-        }
-        else
-        {
-            e.Sheet = null;
-        }
-        e.ContentHash = Hba.Core.Hashing.HashContent(e.Raw);
+        var (pixelsChanged, typeChanged) = snap.RestoreInto(e);
 
         RefreshRoot(owner);
         if (ReferenceEquals(_currentEntry, e))

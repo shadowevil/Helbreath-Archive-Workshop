@@ -1,10 +1,10 @@
 {
   "id": "WB-0025",
   "summary": "update_frame / add_frame on a selected-but-unreadable sheet say 'select a spritesheet entry first.'",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "ui",
-  "target_patch": "next",
+  "target_patch": "wb-20",
   "tags": [
     11,
     9,
@@ -12,7 +12,7 @@
   ],
   "author": "test",
   "created": "2026-10-01T04:30:30Z",
-  "updated": "2026-10-01T04:30:30Z",
+  "updated": "2026-10-31T23:52:28Z",
   "links": {
     "commits": [],
     "files": [],

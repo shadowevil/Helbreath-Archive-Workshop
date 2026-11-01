@@ -199,20 +199,27 @@ public sealed class McpServer : IDisposable
         }
 
         _log?.Invoke($"call {name}");
+        var result = await RunTool(tool, args);
+        return Ok(id, new { content = result.Content, isError = result.IsError });
+    }
+
+    // Runs a handler; a thrown exception becomes {ok:false,error:<message>} with isError (the same
+    // shape as every other failure), reported IN the result rather than as a JSON-RPC error so the
+    // caller sees the message and can adjust. The old "error: " prefix is dropped - the JSON says it.
+    public static async Task<ToolResult> RunTool(ToolDef tool, JsonElement args)
+    {
         try
         {
-            var result = await tool.Handler(args);
-            return Ok(id, new { content = result.Content, isError = result.IsError });
+            return await tool.Handler(args);
+        }
+        catch (ToolArgException ex)
+        {
+            // A wrong-typed or out-of-range argument: the message already names it (ToolArgs).
+            return ToolResult.Err(ex.Message);
         }
         catch (Exception ex)
         {
-            // Tool-level failures are reported IN the result (isError) rather than as a JSON-RPC
-            // error, so Claude sees the message and can adjust.
-            return Ok(id, new
-            {
-                content = new object[] { new { type = "text", text = "error: " + ex.Message } },
-                isError = true,
-            });
+            return ToolResult.Err(ex.Message);
         }
     }
 

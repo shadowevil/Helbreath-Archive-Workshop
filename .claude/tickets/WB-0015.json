@@ -1,10 +1,10 @@
 {
   "id": "WB-0015",
   "summary": "Offer Archive.FinishSave when an open fails and save .tmp files are present",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "ui",
-  "target_patch": "backlog",
+  "target_patch": "wb-20",
   "tags": [
     2,
     14,
@@ -14,7 +14,7 @@
   ],
   "author": "pm",
   "created": "2026-10-01T00:08:45Z",
-  "updated": "2026-10-01T00:08:45Z",
+  "updated": "2026-11-01T00:08:21Z",
   "links": {
     "commits": [],
     "files": [],

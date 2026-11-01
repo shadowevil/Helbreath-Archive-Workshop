@@ -1,10 +1,10 @@
 {
   "id": "WB-0033",
   "summary": "screenshot captures before its mode and argument checks, so a refused call still does the capture",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "automation",
-  "target_patch": "backlog",
+  "target_patch": "wb-20",
   "tags": [
     11,
     5,
@@ -12,7 +12,7 @@
   ],
   "author": "pm",
   "created": "2026-10-20T21:19:55Z",
-  "updated": "2026-10-20T21:19:55Z",
+  "updated": "2026-10-31T23:52:29Z",
   "links": {
     "commits": [],
     "files": [

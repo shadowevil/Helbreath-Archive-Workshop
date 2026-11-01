@@ -1,0 +1,28 @@
+{
+  "id": "WB-0051",
+  "summary": "replace_entry leaves logical size stale; arrange_frames reads an unreadable payload unguarded; no MCP re-split",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "automation",
+  "target_patch": "wb-20",
+  "tags": [
+    11,
+    9,
+    2
+  ],
+  "author": "ui",
+  "created": "2026-11-01T00:07:07Z",
+  "updated": "2026-11-01T00:07:07Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/MainWindow.Automation.cs"
+    ],
+    "tickets": [
+      "WB-0026",
+      "WB-0020",
+      "WB-0023"
+    ]
+  },
+  "body": "Found by `ui` on 2026-10-31 while fixing WB-0026 and WB-0020. Code reading only.\n\n1. **replace_entry leaves the logical size stale (the MCP half of WB-0026).** `MainWindow.Automation.cs` `ReplaceEntryAsync` sets `Sheet.SheetW/SheetH` (or `Image.Width/Height`) by hand. The UI path now calls the window-free helper `LogicalSize.Resize(SpritesheetMeta sheet, int w, int h)` / `LogicalSize.Resize(ImageMeta image, int w, int h)` (`src/Hba.Workbench/LogicalSize.cs`), which sets the atlas size and scales LogicalW/LogicalH by the same per-axis ratio (half-to-even, clamp 1..65535, 0 stays 0, a fresh meta takes the atlas size). Ask: replace the four assignments with `LogicalSize.Resize(entry.Sheet ??= new SpritesheetMeta(), w, h)` / `LogicalSize.Resize(entry.Image ??= new ImageMeta(), w, h)`. `arrange_frames` needs nothing: it goes through `ApplyArrangeResult`, which already does this.\n\n2. **arrange_frames reads `entry.Raw` unguarded** (`ArrangeAsync`-side, about `MainWindow.Automation.cs:664`, `ArrangeDialog.Compute(entry.Raw, ...)`). On an entry that is corrupt on disk this throws `InvalidDataException`; the UI path now refuses with \"<path> could not be read: <reason>\" (`TryReadPayload`, `MainWindow.EntryOps.cs`). Ask: answer the same way (the private helper `TryReadPayload(Entry, out byte[] raw, out string error)` is callable from the partial), so the tool says why rather than surfacing the raw exception.\n\n3. **No MCP way to re-split.** The WB-0023 refusal tells the user to re-split with a larger part size in Tools > Archive splitting...; there is no tool for it, so an agent cannot act on that message. Decide whether a `set_split` tool (or a `set_setting` key) is wanted.\n"
+}

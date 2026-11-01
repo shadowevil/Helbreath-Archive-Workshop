@@ -4,89 +4,56 @@ using Hba.Core;
 namespace Hba.Workbench;
 
 // The open path's key checks, free of any window state (they run on the thread pool inside
-// ArchiveOpener). Kept in one place so the interim probe can be swapped for the library's own key
-// check (Archive.PeekHeader / VerifyKey, WB-0042) without touching the open path's callers.
+// ArchiveOpener). Thin wrappers over the library's own checks (Archive.PeekHeader and
+// Archive.VerifyKey, WB-0042) that turn their answers into what the open path words for the user.
+// A wrong key failing an encrypted dictionary is Archive.Open's own WrongKeyException (ArchiveOpener).
 internal static class KeyProbe
 {
-    // How many of the smallest encrypted entries Probe reads.
+    // How many of the smallest encrypted entries Archive.VerifyKey trial-decrypts (its private
+    // KeyProbeCount); only used to word the wrong-key message.
     public const int MaxProbes = 3;
 
-    // Reads the file's header (not the archive) and reports whether it names an encryption algorithm,
-    // the same test Archive.Open applies. Lets "encrypted, no key" be told apart without the library's
-    // exception text. An unreadable or non-archive file returns false: the open reports its own error.
+    // True when the file's header names an encryption algorithm (HeaderInfo.Encrypted, the same test
+    // Archive.Open applies; AnyEntryEncrypted is a per-entry flag and not what decides a key is needed).
+    // Lets "encrypted, no key" be told apart without the library's exception text. A non-archive file
+    // gives false from PeekHeader; an unreadable one throws there and gives false here: the open that
+    // follows reports its own error.
     public static bool HeaderSaysEncrypted(string path)
     {
         try
         {
-            using var fs = new System.IO.FileStream(path, System.IO.FileMode.Open, System.IO.FileAccess.Read,
-                System.IO.FileShare.ReadWrite | System.IO.FileShare.Delete);
-            var head = new byte[Format.HeaderSize];
-            fs.ReadExactly(head);
-            for (int i = 0; i < Format.Magic.Length; i++)
-            {
-                if (head[i] != Format.Magic[i])
-                {
-                    return false;
-                }
-            }
-            // magic(4) version(2) flags(2) uuid(16), then the encryption algorithm as a little-endian u32
-            return System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(24)) != (uint)EncryptionAlgo.None;
+            return Archive.PeekHeader(path).Encrypted;
         }
-        catch (System.Exception)
+        catch (System.Exception ex) when (ex is System.IO.IOException or System.UnauthorizedAccessException)
         {
             return false;
         }
     }
 
-    // True when `ex`, or any exception it wraps, is the library's AEAD authentication failure.
-    public static bool IsAuthFailure(System.Exception ex)
-    {
-        for (var e = ex; e is not null; e = e.InnerException!)
-        {
-            if (e is System.IO.InvalidDataException && e.Message.Contains("decrypt/authentication failed"))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    // Interim wrong-key check (hba-lib has no key-check tag yet, upstream HBA-0054): Archive.Open
-    // accepts any 32-byte key, and a wrong one only fails when an entry is read. Reads the smallest
-    // few encrypted entries; returns how many were probed when ALL of them failed authentication
-    // (a wrong key), else 0. One failing entry among readable ones is a damaged entry, not a wrong key.
+    // The wrong-key check after Archive.Open (which accepts any 32-byte key unless it has a dictionary
+    // to authenticate). Returns how many entries were probed when Archive.VerifyKey says the key is
+    // wrong (every probed entry failed authentication), else 0. Any other failure of the check (a probe
+    // that could not be read at all) says nothing about the key: the open goes ahead and that entry
+    // reports its own error when it is read, as a damaged entry, not a wrong key.
     public static int Probe(Archive archive)
     {
-        var probes = archive.EntriesUnsorted()
-            .Where(e => (e.OnDiskFlags & Format.EntryFlagEncrypted) != 0 && !e.IsMaterialized)
-            .OrderBy(e => e.StoredSize)
-            .Take(MaxProbes)
-            .ToList();
-        if (probes.Count == 0)
+        try
+        {
+            archive.VerifyKey();
+            return 0;
+        }
+        catch (WrongKeyException)
+        {
+            // At least 1: a 0 here would read as "not a wrong key" and accept the key.
+            return System.Math.Max(1, ProbeCount(archive));
+        }
+        catch (System.Exception)
         {
             return 0;
         }
-        int failed = 0;
-        foreach (var e in probes)
-        {
-            try
-            {
-                _ = e.Raw;
-                e.Unload(); // residency stays as it was
-            }
-            catch (System.Exception ex)
-            {
-                if (IsAuthFailure(ex))
-                {
-                    failed++;
-                }
-            }
-        }
-        return Classify(probes.Count, failed);
     }
 
-    // The probe's verdict: `probed` (a wrong key) when every probed entry failed authentication,
-    // else 0 (the key is right; a lone failure is a damaged entry, reported when it is read).
-    public static int Classify(int probed, int failed) =>
-        probed > 0 && failed == probed ? probed : 0;
+    // How many entries VerifyKey trial-decrypts: the encrypted entries on disk, capped at MaxProbes.
+    public static int ProbeCount(Archive archive) =>
+        System.Math.Min(MaxProbes, archive.EntriesUnsorted().Count(e => (e.OnDiskFlags & Format.EntryFlagEncrypted) != 0));
 }

@@ -1,22 +1,54 @@
-﻿## The main window's logic is moved into small tested classes
+﻿## The ticket backlog is cleared: safer edits and saves, large archives, and stricter tools
 
 ### UI
 
-**Changed**
-- Window-free logic moves out of the `MainWindow` partials into internal classes, with one-line forwarders where callers remain and no behaviour change: `ArchiveFingerprint` (the dirty-state hash), `KeyProbe` (encrypted-header check, auth-failure check, wrong-key probe and its pure `Classify`), `ArchiveTree` (tree build and refresh, lazy sheet frames, nullable `TreeIcons`), `SheetMath` (rectangle detection, frame crop and replace, pivot clamp) and `ArchiveOpener` (the off-thread open; `OpenAttempt` / `OpenFailure` become internal top-level types) (WB-0040, part 2).
-- Section banners in `MainWindow.Viewer.cs`, `Tree.cs` and `Open.cs` now match their files' contents.
+**Fixed**
+- An edit or undo on an entry that cannot be read no longer throws out of a handler; undo snapshots of an entry not in memory keep metadata only, pixel-changing edits keep the payload they read (`EntrySnapshot`, `PushUndoFor(..., payload)`), and redo after a save keeps a pixel change (`TakeForStep`) (WB-0020).
+- Deleting the current entry, or reloading or closing its archive, clears the viewer and the current entry (WB-0024).
+- Arrange and Replace entry scale a sheet's or image's logical size per axis with its atlas (`LogicalSize`) (WB-0026).
+- A too-small spanned part size is refused naming the smallest workable size, via Hba.Core's `PartSizeTooSmallException` / `MinPartSizeBytes` (`SplitLimit`) (WB-0023, WB-0050).
+- A save no longer rebuilds the explorer tree, the dirty fingerprint streams with no per-entry garbage (byte-identical digest), and the tree finds folders by path (WB-0048).
+- Arrange refuses to apply if the sheet's pixels or frames changed, or its archive closed, while the dialog was open; a canvas drag stops once an extract starts.
+- Changing the part size with splitting off no longer marks an archive unsaved; finishing a save refuses while a save is writing, and a wrong picked keyfile no longer re-prompts forever.
 
 **Added**
-- 59 unit tests in `src/Hba.Workbench.Tests` across `ArchiveFingerprintTests`, `KeyProbeTests`, `ArchiveTreeTests`, `SheetMathTests` and `ArchiveOpenerTests`, including a non-auth read failure that must not count as a wrong key, a wrong key failing the encrypted dictionary, and corrupt or truncated files reported rather than thrown (80 tests in all, passing).
+- `MainWindow.CurrentEntryReadError` (WB-0025), `ApplySplitPolicy(OpenArchive, SplitConfig)`, and `OpenArchive.Extracting` with `ExtractingChanged`: saves, edits, undo/redo, close, Close All and re-open of an archive being extracted are refused, and its text entry is read-only until the extract ends.
+- Finishing an interrupted save: an open that fails beside `.tmp` files reports them (`LoadOutcome.PendingSaveFiles`) and offers to finish; File > Finish interrupted save...; `FinishSaveAsync` / `FinishOutcome` over `SaveFinisher` (WB-0015).
+- Replace entry is undoable.
+
+**Changed**
+- The open path uses Hba.Core's `PeekHeader` and `VerifyKey` / `WrongKeyException` instead of the hand-written header read and wrong-key probe, messages unchanged (WB-0042).
+- The save's disk proof hashes each file as a stream (`DiskProof`): constant memory, files over 2 GB proven (WB-0019, WB-0045).
+- A split-policy change counts as unsaved until a save applies it; a compression-level change marks nothing and says when it applies (WB-0021).
+- Rename, Add File and New Folder refuse invalid entry names with the MCP tools' message (`EntryPathRules.CheckNewName`) (WB-0053).
 
 ### Automation
 
 **Fixed**
-- `hba-workbench-mcp.md` gives the Full tool count as 48 (was 46), matching the 48 registered tools; the Observe count of 20 re-measured (WB-0043).
+- A thrown handler returns `{"ok":false,"error"}` JSON, not bare prose (WB-0022); `screenshot` runs its checks before capturing (WB-0033).
+- Frame tools and `select_entry` on an unreadable entry say `current entry '<path>' could not be read: <reason>` (WB-0025).
+- `replace_entry` scales logical size and `arrange_frames` refuses an unreadable sheet (WB-0051).
+- Tool arguments are parsed in one place (`ToolArgs`) and refuse wrong types or ranges naming the argument; `rename_entry` / `add_file` refuse blank or invalid new names (`EntryPathRules`) (WB-0053, WB-0054).
+
+**Added**
+- `archive?` on every entry-path tool; a path held by several open archives, or an archive name matching several, is refused naming them (WB-0049).
+- `list_entries` `prefix`, `offset`, `limit` with `{total, offset, count, entries}`, and all open archives tagged when `archive` is omitted (WB-0048, WB-0049).
+- `get_entry` `offset` / `maxChars` with `truncated`, `totalChars`, `textOffset`, `nextOffset`, surrogate-safe (WB-0047).
+- `finish_save`, `set_split` and `close_archive force:true`; `open_archive` failures carry `pendingSaveFiles` (WB-0015, WB-0051); 50 tools (20 Observe, 30 Full).
+
+**Changed**
+- `extract_all` runs off the UI thread with parallel writers, creates each folder once, refuses entry paths that leave the destination (rooted, UNC, drive, colon, `..`), and guards the archive while it runs (WB-0046).
+- `get_entry` no longer appends the `...(+N more chars)` marker; `list_entries` returns `ok:false` for an unknown archive.
 
 ### Test
 
 **Added**
-- Regression pass over MCP on the Debug build: tool counts (48 Full, 20 Observe), encrypted open messages and key-store selection, tree add/rename/delete/folder rename, auto-rectangle, frame extract/replace round trip, pivot clamping at 16 bits, dirty tracking through edit/undo/save/reload, close and quit all verified.
+- Performance pass (WB-0044): no failure up to 500,000 entries in one archive or 100,000 across 100 open archives; the ~25,000-entry goal across all open archives is met; findings filed as WB-0045 to WB-0049.
+- Verification over MCP of every ticket in this set; 209 unit tests in `src/Hba.Workbench.Tests`.
 
-Summary: UI, Automation and Test: `MainWindow`'s window-free logic extracted into five unit-tested classes with no behaviour change, and the MCP guide's tool count corrected. (2026-10-31)
+### Project
+
+**Added**
+- WB-0009 staged and reviewed (linear tokenizer for the global write guard); install awaits the user's approval. Upstream asks WB-0050 (hba-lib HBA-0062/0063, delivered) and WB-0052 (HBA-0064, open).
+
+Summary: UI, Automation, Test and Project: the open ticket catalog worked through - safer undo and saves, interrupted-save recovery, large-archive performance and memory, multi-archive addressing, and validated MCP arguments - building against hba-lib's VerifyKey, PeekHeader and part-size APIs. (2026-10-31)

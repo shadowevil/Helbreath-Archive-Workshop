@@ -40,13 +40,24 @@ public partial class MainWindow
             StatusText.Text = $"A save of {owner.BaseName} is already writing to disk.";
             return null;
         }
+        if (owner.Extracting)
+        {
+            // An extract_all is reading it: refused rather than rewriting the files under it. Every
+            // save goes through here (Ctrl+S, the menus, a close prompt, Recompress, MCP save_archive);
+            // auto-save checks first and waits instead (OnAutoSaveTick).
+            string busy = $"{owner.BaseName} is being extracted; save when it finishes.";
+            owner.LastSaveFailure = new SaveFailure(busy, null);
+            StatusText.Text = busy;
+            return null;
+        }
         owner.LastSaveFailure = null;
         int level = _settings.CompressionLevel;
         bool recompressAll = recompress || level != owner.BaselineLevel;
+        var split = owner.Split; // the policy this save writes under: it becomes SavedSplit on success
         // Splitting off => one huge part max, so SaveSplit writes a single .hba (and cleans up any
         // stale sidecars from a previous split). Splitting on => cap each file at PartSizeMB.
-        long partMax = owner.Split.Enabled ? (long)owner.Split.PartSizeMB * 1024 * 1024 : long.MaxValue;
-        string sizeNote = owner.Split.Enabled ? $", <={owner.Split.PartSizeMB}MB parts" : "";
+        long partMax = split.Enabled ? (long)split.PartSizeMB * 1024 * 1024 : long.MaxValue;
+        string sizeNote = split.Enabled ? $", <={split.PartSizeMB}MB parts" : "";
         string recompressNote = recompressAll ? ", recompressing every entry" : "";
         StatusText.Text = $"Saving {System.IO.Path.GetFileName(owner.Path)} (level {level}{recompressNote}{sizeNote})...";
         SaveProgress.Value = 0;
@@ -64,10 +75,10 @@ public partial class MainWindow
                 () => owner.Archive.SaveSplit(owner.Path, partMax, owner.Key, level, progress, recompress: recompressAll));
             // Re-read the swapped files for the caller's disk proof while STILL holding the save
             // guard: released early, a concurrent save could swap different bytes underneath and the
-            // "proof" would describe someone else's write.
+            // "proof" would describe someone else's write. Each file is hashed as a stream (DiskProof).
             try
             {
-                proof = await System.Threading.Tasks.Task.Run(() => ReadDiskProof(written));
+                proof = await System.Threading.Tasks.Task.Run(() => DiskProof.Read(written));
             }
             catch (System.Exception ex)
             {
@@ -92,6 +103,18 @@ public partial class MainWindow
             }
             return null;
         }
+        catch (PartSizeTooSmallException ex) when (split.Enabled)
+        {
+            // Refused before any file was touched: the part size cannot hold the archive directory.
+            // The layout is not changed behind the user's back; the message says how to fix it.
+            SaveProgress.IsVisible = false;
+            bool fromArchive = owner.Archive.IsSpanned
+                && split.PartSizeMB == (int)System.Math.Max(1, owner.Archive.PartSizeBytes / (1024 * 1024));
+            string message = SplitLimit.Message(owner.BaseName, split.PartSizeMB, fromArchive, ex.MinimumBytes);
+            owner.LastSaveFailure = new SaveFailure(message, null);
+            StatusText.Text = message;
+            return null;
+        }
         catch (System.Exception ex)
         {
             SaveProgress.IsVisible = false;
@@ -113,6 +136,7 @@ public partial class MainWindow
         }
         SaveProgress.IsVisible = false;
         owner.BaselineLevel = level;
+        owner.SavedSplit = split; // a policy changed while this save ran stays pending
         owner.LastSaveLevel = level;
         owner.LastSaveRecompressed = recompressAll;
         if (_corruptDialog is { } stale && ReferenceEquals(stale.Archive, owner))
@@ -130,7 +154,9 @@ public partial class MainWindow
         // just-opened footprint. Viewers and undo snapshots hold their own references to the bytes.
         owner.Archive.UnloadAll();
         owner.CleanHash = ComputeStateHash(owner.Archive);
-        RefreshRoot(owner);
+        // No tree rebuild: a save changes no path, type or entry object (it re-points entries at the
+        // new files), so only the root label's star changes. Rebuilding cost 0.6 s at 250k entries and
+        // 1.8 s at 500k on the UI thread, plus a fresh node per entry (WB-0048).
         UpdateDirty(owner);
         UpdateStatus();
         return new SaveOutcome(written, proof, proofNote);
@@ -175,28 +201,13 @@ public partial class MainWindow
 
     private void OnRecompress(object? sender, Avalonia.Interactivity.RoutedEventArgs e) => RecompressOwner(_activeOwner);
 
-    // Reads back every file a save just swapped into place and hashes it, so a caller can verify
-    // the bytes that actually landed on disk without reopening the archive.
-    private static System.Collections.Generic.IReadOnlyList<SavedFile> ReadDiskProof(
-        System.Collections.Generic.IEnumerable<string> written)
-    {
-        var list = new System.Collections.Generic.List<SavedFile>();
-        foreach (string f in written)
-        {
-            byte[] bytes = System.IO.File.ReadAllBytes(f);
-            list.Add(new SavedFile(
-                System.IO.Path.GetFullPath(f),
-                bytes.LongLength,
-                System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant()));
-        }
-        return list;
-    }
-
     // The archive's logical fingerprint (ArchiveFingerprint), compared against CleanHash for dirty state.
     private static byte[] ComputeStateHash(Archive archive) => ArchiveFingerprint.Compute(archive);
 
-    private bool IsDirty(OpenArchive owner) =>
-        !ComputeStateHash(owner.Archive).AsSpan().SequenceEqual(owner.CleanHash);
+    // Unsaved: the content differs from the last open / save, or the split policy was changed since
+    // (the next save rewrites the layout, WB-0021). A Compression-level change is a global setting and
+    // does not count: it applies at each archive's next save.
+    private bool IsDirty(OpenArchive owner) => owner.IsDirtyGiven(ComputeStateHash(owner.Archive));
 
     private void UpdateDirty(OpenArchive owner) =>
         owner.Root.Name = RootLabel(owner, IsDirty(owner));
@@ -213,6 +224,7 @@ public partial class MainWindow
     // user explicitly saves - never implicitly on every edit.
     private void AfterStructuralEdit(OpenArchive owner)
     {
+        ForgetRemovedCurrentEntry(); // a deleted current entry leaves the viewer (WB-0024)
         RefreshRoot(owner);
         UpdateStatus();
         MarkDirty(owner);
@@ -246,6 +258,11 @@ public partial class MainWindow
         _autoSaveTimer?.Stop();
         if (_autoSavePending is { } owner && _open.Contains(owner) && IsDirty(owner))
         {
+            if (owner.Extracting)
+            {
+                _autoSaveTimer?.Start(); // skipped, not dropped: try again once the extract is done
+                return;
+            }
             if (await SaveArchiveAsync(owner) is not null)
             {
                 StatusText.Text = $"Auto-saved {owner.BaseName}";
@@ -281,11 +298,13 @@ public partial class MainWindow
             _settings.Save();
             UpdateCompressionHeader();
             // The level is used for new and changed entries. An archive opened / last saved at
-            // another level is recompressed in full by its next save (SaveArchiveAsync).
+            // another level is recompressed in full by its next save (SaveArchiveAsync). A global
+            // setting: no archive is marked unsaved by it (WB-0021), so the status bar says when it
+            // takes effect.
             bool pending = _open.Any(o => o.BaselineLevel != level);
             string slow = level >= 15 ? " (max ratio, slow)" : "";
             StatusText.Text = pending
-                ? $"Compression level {level}{slow}: the next save recompresses the whole archive at this level."
+                ? $"Compression level {level}{slow}: applies at each archive's next save, which recompresses the whole archive at this level (archives are not marked unsaved)."
                 : $"Compression level {level}{slow}: applies to new and changed entries on save.";
         }
     }
@@ -331,18 +350,73 @@ public partial class MainWindow
         {
             return;
         }
-        // Always update the global default; also retarget the active archive if there is one.
+        // Always update the global default (the dialog edits it; the MCP path does not); also
+        // retarget the active archive if there is one.
         _settings.SplitByDefault = result.Enabled;
         _settings.PartSizeMB = result.PartSizeMB;
         _settings.Save();
         if (owner is not null)
         {
-            owner.Split = result;
-            MarkDirty(owner); // the on-disk layout will change on save
+            StatusText.Text = ApplySplitPolicy(owner, result).Message;
+            return;
         }
         StatusText.Text = result.Enabled
             ? $"Splitting on at {result.PartSizeMB} MB per file (applies on save)"
             : "Splitting off (single file, applies on save)";
+    }
+
+    // Sets one open archive's split policy: the per-archive half of Tools > Archive splitting, shared
+    // with automation. UI thread. The global default is NOT touched (the dialog sets it itself). The
+    // change is unsaved until a save writes it (OpenArchive.LayoutPending, WB-0021), so it marks the
+    // archive dirty (and arms auto-save); setting the policy it already has changes nothing. Refused
+    // (Ok false, nothing changed) for a part size under 1 MB, or one smaller than Hba.Core's minimum
+    // for the archive as it stands (Archive.MinPartSizeBytes; the save checks again, since later
+    // edits can grow the directory). Leaves its message in the status bar.
+    internal ActionResult ApplySplitPolicy(OpenArchive owner, SplitConfig cfg)
+    {
+        if (!_open.Contains(owner))
+        {
+            return new ActionResult(false, $"{owner.BaseName} is no longer open.");
+        }
+        if (cfg.Enabled)
+        {
+            if (cfg.PartSizeMB < 1)
+            {
+                return Status(new ActionResult(false, $"part size must be at least 1 MB (got {cfg.PartSizeMB})."));
+            }
+            long minimum;
+            try
+            {
+                minimum = owner.Archive.MinPartSizeBytes();
+            }
+            catch (System.Exception)
+            {
+                minimum = 0; // could not be computed now: the save checks it
+            }
+            if ((long)cfg.PartSizeMB * 1024 * 1024 < minimum)
+            {
+                return Status(new ActionResult(false,
+                    $"{cfg.PartSizeMB} MB parts are too small for {owner.BaseName}: the smallest workable part size is " +
+                    $"{SplitLimit.MinimumMB(minimum)} MB ({minimum:N0} bytes). Nothing was changed."));
+            }
+        }
+        bool changed = owner.Split != cfg;
+        owner.Split = cfg;
+        if (changed)
+        {
+            MarkDirty(owner); // a changed policy is unsaved until a save writes it (LayoutPending)
+        }
+        string what = cfg.Enabled
+            ? $"Splitting {owner.BaseName} at {cfg.PartSizeMB} MB per file"
+            : $"Not splitting {owner.BaseName} (single file)";
+        string when = owner.LayoutPending ? "applies on save" : "as saved";
+        return Status(new ActionResult(true, $"{what} ({when})."));
+
+        ActionResult Status(ActionResult r)
+        {
+            StatusText.Text = r.Message;
+            return r;
+        }
     }
 
     // Per-level compression throughput (raw MB/s), derived from a measured benchmark on the

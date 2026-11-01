@@ -141,10 +141,10 @@ public sealed class ArchiveOpenerTests : IDisposable
     public void Wrong_key_failing_the_encrypted_dictionary_is_a_wrong_key()
     {
         // An encrypted dictionary is authenticated inside Archive.Open itself, so a wrong key is
-        // refused there (the dictionary branch), before any entry is probed.
+        // refused there (the dictionary branch, WrongKeyException since HBA-0061), before any entry
+        // is probed.
         string file = Make("dict.hba", encrypted: true, dictionary: true);
-        var open = Assert.Throws<InvalidDataException>(() => Archive.Open(file, Key(1)).Dispose());
-        Assert.True(KeyProbe.IsAuthFailure(open)); // the fixture really does take that branch
+        Assert.Throws<WrongKeyException>(() => Archive.Open(file, Key(1)).Dispose()); // the fixture really does take that branch
 
         var r = ArchiveOpener.Open(file, "dict.hba", keyGiven: false, Stored(Key(1), Key(2)));
         Assert.Null(r.Archive);

@@ -43,7 +43,7 @@ public sealed record KeyResult(bool Ok, string Message, bool Added = false, KeyI
 // null-ignoring serializer keeps it off the wire otherwise, so existing callers see no change.
 public sealed record EntryInfo(
     string Path, string Type, ulong RawSize, ulong StoredSize, string Flags,
-    int? Width, int? Height, int? FrameCount, IReadOnlyList<FrameInfo>? Frames = null);
+    int? Width, int? Height, int? FrameCount, IReadOnlyList<FrameInfo>? Frames = null, string? Archive = null);
 
 // Pivot convention throughout: the signed offset from the draw anchor to the frame's TOP-LEFT,
 // screen-Y down. The consumer blits at dest = anchor + pivot, so "above the anchor" is negative.
@@ -56,6 +56,17 @@ public sealed record FramesResult(bool Ok, string? Error, IReadOnlyList<FrameInf
 
 // Result of a navigation/action tool: a success flag plus a short human/agent-readable message.
 public sealed record ActionResult(bool Ok, string Message);
+
+// open_archive's reply. PendingSaveFiles lists the ".tmp" files of an interrupted save that made the
+// open refuse (finish_save finishes it); null otherwise.
+public sealed record OpenResult(bool Ok, string Message, IReadOnlyList<string>? PendingSaveFiles = null);
+
+// finish_save's reply. Ok is false when the library did not run (archive open, path not found) or errored
+// (Reason "Error"); a library refusal such as CurrentSetVerifies / NoTmp is Ok with Finished false.
+// Reason is empty when the save was finished.
+public sealed record FinishSaveReport(
+    bool Ok, string Message, bool Finished, string Reason,
+    IReadOnlyList<string> Swapped, IReadOnlyList<string> Removed, string? Detail);
 
 // Disk proof returned by save_archive: every file the save wrote (1 .hba + any .hbap parts),
 // RE-READ from disk after the atomic swap, so a caller can verify the bytes that actually landed
@@ -80,7 +91,18 @@ public sealed record SaveOutcome(
     IReadOnlyList<string> Written, IReadOnlyList<SavedFile>? Proof, string? ProofNote);
 
 // A single entry with optional decoded text (for data/json entries) and frame table (spritesheets).
-public sealed record EntryDetail(EntryInfo Info, string? Text, IReadOnlyList<FrameInfo>? Frames);
+// Text is one slice of the decoded text (get_entry offset/maxChars). Truncated, TotalChars, TextOffset and
+// NextOffset are set only when text was requested for a data entry: Truncated says text remains after the
+// slice, NextOffset is where to resume.
+public sealed record EntryDetail(
+    EntryInfo Info, string? Text, IReadOnlyList<FrameInfo>? Frames,
+    bool? Truncated = null, int? TotalChars = null, int? TextOffset = null, int? NextOffset = null);
+
+// get_entry's host reply: the detail, or an error (ambiguous path / unknown archive). Both null = no such entry.
+public sealed record EntryDetailResult(EntryDetail? Detail, string? Error);
+
+// list_entries' host reply: Total is the match count after the prefix filter and before paging.
+public sealed record EntryListing(bool Ok, string? Error, int Total, IReadOnlyList<EntryInfo> Entries);
 
 public sealed record WindowInfo(string Title, string Kind, double Width, double Height, bool IsActive, bool IsVisible);
 

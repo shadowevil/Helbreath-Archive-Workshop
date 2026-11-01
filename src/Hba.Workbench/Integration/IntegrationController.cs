@@ -144,11 +144,10 @@ public sealed class IntegrationController : IDisposable
             IntegrationMode.Observe,
             async args =>
             {
-                string? target = args.ValueKind == JsonValueKind.Object && args.TryGetProperty("target", out var t)
-                    ? t.GetString()
-                    : null;
-                var shot = await _host.ScreenshotAsync(target);
+                string? target = Str(args, "target");
                 string? destFile = Str(args, "destFile");
+                // Every mode and argument check runs BEFORE the capture, so a refused call does no
+                // capture work (WB-0033).
                 if (destFile is not null)
                 {
                     // Writing to a caller-named path is a disk write, and Observe promises none:
@@ -158,10 +157,6 @@ public sealed class IntegrationController : IDisposable
                     if (Mode != IntegrationMode.Full)
                     {
                         return ToolResult.Err("destFile writes to disk, which requires Full mode; omit it to receive the PNG inline in Observe.");
-                    }
-                    if (shot.Images.Count == 0)
-                    {
-                        return ToolResult.Err($"No window matched '{target}'.");
                     }
                     // Refuse anything that is not a .png: the overwhelmingly likely cause of a
                     // non-image extension here is a mistyped path, and this call truncates.
@@ -173,6 +168,14 @@ public sealed class IntegrationController : IDisposable
                     if (DestPath.PrepareFile(destFile, "destFile") is { } badDest)
                     {
                         return ToolResult.Err(badDest);
+                    }
+                }
+                var shot = await _host.ScreenshotAsync(target);
+                if (destFile is not null)
+                {
+                    if (shot.Images.Count == 0)
+                    {
+                        return ToolResult.Err($"No window matched '{target}'.");
                     }
                     var written = new List<object>();
                     try
@@ -218,29 +221,52 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "list_entries",
-            "List entries in an open archive: path, type, sizes, on-disk flags, and image/sheet dimensions (no payload is decoded). 'archive' picks which open archive by full path or base name; omit for the active one. Set includeFrames=true to also return every spritesheet's FULL frame table (index/x/y/w/h/pivotX/pivotY) in the same call - that audits a whole archive's pivots in one request instead of a get_frames per sheet. Frame tables live in the directory, so this still decodes no pixels.",
+            "List entries: path, type, sizes, on-disk flags, and image/sheet dimensions (no payload is decoded). 'archive' picks ONE open archive by full path or base name; OMIT it to list EVERY open archive, each entry then carrying an 'archive' field (that archive's full path, the value to pass back as 'archive' to other tools). 'prefix' keeps only a folder (e.g. 'sprites' or 'sprites/'); 'offset' and 'limit' page the result. With none of prefix/offset/limit the reply is the bare entry array; with any of them it is {total, offset, count, entries} where total is the match count after the prefix filter, so a client pages until offset+count >= total. Set includeFrames=true to also return every spritesheet's FULL frame table (index/x/y/w/h/pivotX/pivotY) in the same call - that audits a whole archive's pivots in one request instead of a get_frames per sheet. Frame tables live in the directory, so this still decodes no pixels.",
             new
             {
                 type = "object",
                 properties = new
                 {
-                    archive = new { type = "string", description = "Full path or base name of an open archive; omit for the active one." },
+                    archive = new { type = "string", description = "Full path or base name of ONE open archive; omit to list every open archive (entries are then tagged with their archive)." },
                     includeFrames = new { type = "boolean", description = "Include each spritesheet's full frame table (default false)." },
+                    prefix = new { type = "string", description = "Folder prefix filter, e.g. 'sprites' or 'sprites/'; only entries under it are listed." },
+                    offset = new { type = "integer", description = "Entries to skip after filtering (default 0); switches the reply to the {total, offset, count, entries} form." },
+                    limit = new { type = "integer", description = "Maximum entries to return (default: all); switches the reply to the {total, offset, count, entries} form." },
                 },
             },
             IntegrationMode.Observe,
-            async a => ToolResult.Json(await _host.ListEntriesAsync(Str(a, "archive"), Bool(a, "includeFrames") ?? false))));
+            async a =>
+            {
+                int? offset = Int(a, "offset", 0);
+                int? limit = Int(a, "limit", 0);
+                string? prefix = Str(a, "prefix");
+                if (offset is < 0 || limit is < 0)
+                {
+                    return ToolResult.Err("'offset' and 'limit' must not be negative.");
+                }
+                var r = await _host.ListEntriesAsync(Str(a, "archive"), Bool(a, "includeFrames") ?? false, offset ?? 0, limit, prefix);
+                if (!r.Ok)
+                {
+                    return ToolResult.Err(r.Error ?? "list_entries failed.");
+                }
+                bool paged = offset is not null || limit is not null || !string.IsNullOrEmpty(prefix);
+                return paged
+                    ? ToolResult.Json(new { total = r.Total, offset = offset ?? 0, count = r.Entries.Count, entries = r.Entries })
+                    : ToolResult.Json(r.Entries);
+            }));
 
         _registry.Register(new ToolDef(
             "get_entry",
-            "Get one entry's details by full archive path. Set includeText=true to also return decoded text for data/json entries (capped). Spritesheet entries include their frame table.",
+            "Get one entry's details by full archive path. 'archive' (full path or base name) picks the archive; without it the path must exist in exactly one open archive, else the call is refused naming them. Set includeText=true to also return decoded text for data/json entries: at most 'maxChars' (default 200000) UTF-16 characters starting at 'offset' (default 0), with 'truncated' (text remains after this slice), 'totalChars', 'textOffset' and, when truncated, 'nextOffset' to resume from. Read a long text by repeating with offset=nextOffset. The text carries no in-band marker. Spritesheet entries include their frame table.",
             new
             {
                 type = "object",
                 properties = new
                 {
-                    path = new { type = "string", description = "The entry path inside the archive (e.g. 'sprites/hero.spr')." },
+                    path = new { type = "string", description = "The entry path inside the archive (e.g. 'sprites/hero.spr')." }, archive = ArchiveProp,
                     includeText = new { type = "boolean", description = "Include decoded text for data/json entries." },
+                    offset = new { type = "integer", description = "First character of the text to return (default 0); needs includeText." },
+                    maxChars = new { type = "integer", description = "Maximum characters to return (default 200000); needs includeText." },
                 },
                 required = new[] { "path" },
             },
@@ -249,18 +275,24 @@ public sealed class IntegrationController : IDisposable
             {
                 string? path = Str(a, "path");
                 if (path is null) return ToolResult.Err("'path' is required.");
-                var detail = await _host.GetEntryAsync(path, Bool(a, "includeText") ?? false);
-                return detail is null ? ToolResult.Err($"no entry found at '{path}'.") : ToolResult.Json(detail);
+                int offset = Int(a, "offset", 0) ?? 0;
+                int maxChars = Int(a, "maxChars", 1) ?? TextWindow.DefaultMaxChars;
+                if (offset < 0 || maxChars < 1)
+                {
+                    return ToolResult.Err("'offset' must not be negative and 'maxChars' must be at least 1.");
+                }
+                var r = await _host.GetEntryAsync(path, Bool(a, "includeText") ?? false, Str(a, "archive"), offset, maxChars);
+                return r.Detail is null ? ToolResult.Err(r.Error ?? $"no entry found at '{path}'.") : ToolResult.Json(r.Detail);
             }));
 
         _registry.Register(new ToolDef(
             "get_frames",
             "Return the frame table (index, x, y, w, h, pivotX, pivotY) of a spritesheet. 'path' selects the sheet; omit to use the entry currently on screen. PIVOT CONVENTION: a pivot is the signed offset from the draw anchor to the frame's TOP-LEFT, screen-Y down - the consumer blits at dest = anchor + pivot, so 'above the anchor' is negative. A missing entry or a non-spritesheet returns {ok:false, error} with the isError flag, never a bare null. To read every sheet at once, use list_entries includeFrames:true.",
-            new { type = "object", properties = new { path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } } },
+            new { type = "object", properties = new { path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." }, archive = ArchiveProp } },
             IntegrationMode.Observe,
             async a =>
             {
-                var r = await _host.GetFramesAsync(Str(a, "path"));
+                var r = await _host.GetFramesAsync(Str(a, "path"), Str(a, "archive"));
                 return r.Ok
                     ? ToolResult.Json(r.Frames ?? (object)Array.Empty<FrameInfo>())
                     : ToolResult.Err(r.Error ?? "no frames.");
@@ -283,18 +315,47 @@ public sealed class IntegrationController : IDisposable
             async a =>
             {
                 string? path = Str(a, "path");
-                return path is null ? ToolResult.Err("'path' is required.") : AsResult(await _host.OpenArchiveAsync(path, Str(a, "keyPath")));
+                if (path is null)
+                {
+                    return ToolResult.Err("'path' is required.");
+                }
+                var r = await _host.OpenArchiveAsync(path, Str(a, "keyPath"));
+                if (r.Ok)
+                {
+                    return ToolResult.Json(new { ok = true, message = r.Message });
+                }
+                return r.PendingSaveFiles is { Count: > 0 } pending
+                    ? ToolResult.ErrWith(r.Message, "pendingSaveFiles", pending)
+                    : ToolResult.Err(r.Message);
             }));
 
         _registry.Register(new ToolDef(
             "close_archive",
-            "Close an open archive by full path or base name. Refuses (no data loss) if the archive has unsaved changes.",
-            new { type = "object", properties = new { path = new { type = "string", description = "Full path or base name of the open archive." } }, required = new[] { "path" } },
+            "Close an open archive by full path or base name. Refuses (no data loss) if the archive has unsaved changes, unless force:true (Full mode only) discards them.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "Full path or base name of the open archive." },
+                    force = new { type = "boolean", description = "Discard unsaved changes and close anyway (requires Full mode)." },
+                },
+                required = new[] { "path" },
+            },
             IntegrationMode.Observe,
             async a =>
             {
                 string? path = Str(a, "path");
-                return path is null ? ToolResult.Err("'path' is required.") : AsResult(await _host.CloseArchiveAsync(path));
+                if (path is null)
+                {
+                    return ToolResult.Err("'path' is required.");
+                }
+                bool force = Bool(a, "force") ?? false;
+                if (force && Mode != IntegrationMode.Full)
+                {
+                    return ToolResult.Err("force:true requires Full mode (it discards unsaved changes).");
+                }
+                return AsResult(await _host.CloseArchiveAsync(path, force));
             }));
 
         // --- key store: in memory for this Workbench instance, starts empty, never persisted. The
@@ -396,6 +457,33 @@ public sealed class IntegrationController : IDisposable
             }));
 
         _registry.Register(new ToolDef(
+            "finish_save",
+            "Finish an interrupted save from the '.tmp' files it left behind (the refusal of open_archive lists them as pendingSaveFiles). 'path' is the archive's primary file or any file of the set (a part or a .tmp). Refused (ok:false) while that archive is open in the workbench: close it first. An encrypted set is tried against the stored keys; 'keyPath' (a 32-byte keyfile) tries that key. Reply: {ok, message, finished, reason, swapped, removed, detail}. ok:true with finished:false is a library refusal (reason e.g. CurrentSetVerifies or NoTmp: nothing needed finishing or the current files already verify); ok:false (isError) means it could not run (archive open, path not found, key unreadable) or errored (reason 'Error'). 'reason' is an EMPTY STRING when the save was finished (finished:true), so do not treat an empty reason as missing.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    path = new { type = "string", description = "The archive's primary .hba, or any file of the interrupted set (a part or a .tmp)." },
+                    keyPath = new { type = "string", description = "Optional path to a 32-byte keyfile for an encrypted set; omit to try the stored keys." },
+                },
+                required = new[] { "path" },
+            },
+            IntegrationMode.Full,
+            async a =>
+            {
+                string? path = Str(a, "path");
+                if (path is null)
+                {
+                    return ToolResult.Err("'path' is required.");
+                }
+                var r = await _host.FinishInterruptedSaveAsync(path, Str(a, "keyPath"));
+                return r.Ok
+                    ? ToolResult.Json(new { ok = true, message = r.Message, finished = r.Finished, reason = r.Reason, swapped = r.Swapped, removed = r.Removed, detail = r.Detail })
+                    : ToolResult.ErrWith(r.Message, "reason", r.Reason);
+            }));
+
+        _registry.Register(new ToolDef(
             "quit",
             "Gracefully exit the app (the ONLY sanctioned way for automation to close it - never taskkill; a kill during a save can tear the file). Refuses while a save is writing to disk, and refuses on unsaved changes unless force:true (Full mode only) discards them. The reply is sent first; the window closes ~0.4s later and the MCP server goes down with it.",
             new
@@ -419,13 +507,13 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "select_entry",
-            "Select an entry in the explorer tree by full archive path, showing it in the viewer (image/sheet/text/audio/font) - exactly as if the user clicked it.",
-            new { type = "object", properties = new { path = new { type = "string", description = "The entry path inside the archive." } }, required = new[] { "path" } },
+            "Select an entry in the explorer tree by full archive path, showing it in the viewer (image/sheet/text/audio/font) - exactly as if the user clicked it. If several open archives hold the path, pass 'archive' (full path or base name) or the call is refused naming them.",
+            new { type = "object", properties = new { path = new { type = "string", description = "The entry path inside the archive." }, archive = ArchiveProp }, required = new[] { "path" } },
             IntegrationMode.Observe,
             async a =>
             {
                 string? path = Str(a, "path");
-                return path is null ? ToolResult.Err("'path' is required.") : AsResult(await _host.SelectEntryAsync(path));
+                return path is null ? ToolResult.Err("'path' is required.") : AsResult(await _host.SelectEntryAsync(path, Str(a, "archive")));
             }));
 
         _registry.Register(new ToolDef(
@@ -493,8 +581,8 @@ public sealed class IntegrationController : IDisposable
                 },
             },
             IntegrationMode.Observe,
-            async a => AsResult(await _host.ViewAnimationAsync(Str(a, "backdrop"), Int(a, "speedMs"), Bool(a, "play"),
-                Bool(a, "guides"), Bool(a, "onion"), Bool(a, "trail"), Int(a, "referenceHeight")))));
+            async a => AsResult(await _host.ViewAnimationAsync(Str(a, "backdrop"), Int(a, "speedMs", 5, 60000), Bool(a, "play"),
+                Bool(a, "guides"), Bool(a, "onion"), Bool(a, "trail"), Int(a, "referenceHeight", 0, 4096)))));
 
         _registry.Register(new ToolDef(
             "animation_control",
@@ -514,7 +602,7 @@ public sealed class IntegrationController : IDisposable
             async a =>
             {
                 string? act = Str(a, "action");
-                return act is null ? ToolResult.Err("'action' is required.") : AsResult(await _host.AnimationControlAsync(act, Int(a, "speedMs"), Int(a, "frame")));
+                return act is null ? ToolResult.Err("'action' is required.") : AsResult(await _host.AnimationControlAsync(act, Int(a, "speedMs", 5, 60000), Int(a, "frame")));
             }));
 
         // --- Full mode: content mutation (gated by IntegrationMode.Full) ------------------
@@ -536,9 +624,9 @@ public sealed class IntegrationController : IDisposable
             IntegrationMode.Full,
             async a =>
             {
-                int? x = Int(a, "x"); int? y = Int(a, "y"); int? w = Int(a, "w"); int? h = Int(a, "h");
+                int? x = Int(a, "x", 0, 65535); int? y = Int(a, "y", 0, 65535); int? w = Int(a, "w", 1, 65535); int? h = Int(a, "h", 1, 65535);
                 if (x is null || y is null || w is null || h is null) return ToolResult.Err("x, y, w, h are required.");
-                return AsResult(await _host.AddFrameAsync(x.Value, y.Value, w.Value, h.Value, Int(a, "pivotX"), Int(a, "pivotY")));
+                return AsResult(await _host.AddFrameAsync(x.Value, y.Value, w.Value, h.Value, Int(a, "pivotX", -32768, 32767), Int(a, "pivotY", -32768, 32767)));
             }));
 
         _registry.Register(new ToolDef(
@@ -561,7 +649,7 @@ public sealed class IntegrationController : IDisposable
             {
                 int? i = Int(a, "index");
                 return i is null ? ToolResult.Err("'index' is required.")
-                    : AsResult(await _host.UpdateFrameAsync(i.Value, Int(a, "x"), Int(a, "y"), Int(a, "w"), Int(a, "h"), Int(a, "pivotX"), Int(a, "pivotY")));
+                    : AsResult(await _host.UpdateFrameAsync(i.Value, Int(a, "x", 0, 65535), Int(a, "y", 0, 65535), Int(a, "w", 0, 65535), Int(a, "h", 0, 65535), Int(a, "pivotX", -32768, 32767), Int(a, "pivotY", -32768, 32767)));
             }));
 
         _registry.Register(new ToolDef(
@@ -581,9 +669,9 @@ public sealed class IntegrationController : IDisposable
         _registry.Register(new ToolDef(
             "center_all_pivots",
             "Snap EVERY frame's pivot to its frame centre on a spritesheet (a batch of center_pivot, same (-W/2,-H/2) convention and the same half-to-even rounding). 'path' selects the sheet by full archive path; omit to use the entry on screen. PIVOT CONVENTION: the signed offset from the draw anchor to the frame's TOP-LEFT, screen-Y down (dest = anchor + pivot). For an animation that should TRAVEL rather than sit centred, use distribute_pivots. Marks the archive dirty (call save_archive to persist).",
-            new { type = "object", properties = new { path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } } },
+            new { type = "object", properties = new { path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." }, archive = ArchiveProp } },
             IntegrationMode.Full,
-            async a => AsResult(await _host.CenterAllPivotsAsync(Str(a, "path")))));
+            async a => AsResult(await _host.CenterAllPivotsAsync(Str(a, "path"), Str(a, "archive")))));
 
         _registry.Register(new ToolDef(
             "distribute_pivots",
@@ -598,7 +686,7 @@ public sealed class IntegrationController : IDisposable
                 type = "object",
                 properties = new
                 {
-                    path = new { type = "string", description = "Spritesheet entry path; omit for the entry on screen." },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the entry on screen." }, archive = ArchiveProp,
                     anchor = new { type = "string", @enum = new[] { "centre", "bottom", "top" }, description = "Which point on each frame rides the line." },
                     fromY = new { type = "number", description = "That point's offset from the draw anchor on the FIRST frame (negative = above)." },
                     toY = new { type = "number", description = "Same for the LAST frame." },
@@ -621,8 +709,8 @@ public sealed class IntegrationController : IDisposable
                 }
                 var r = await _host.DistributePivotsAsync(
                     Str(a, "path"), anchor, fromY, toY,
-                    Str(a, "horizontal") ?? "centre", Int(a, "constantX"),
-                    Num(a, "fromX"), Num(a, "toX"), Str(a, "easing") ?? "linear");
+                    Str(a, "horizontal") ?? "centre", Int(a, "constantX", -32768, 32767),
+                    Num(a, "fromX"), Num(a, "toX"), Str(a, "easing") ?? "linear", Str(a, "archive"));
                 return r.Ok
                     ? ToolResult.Json(new { ok = true, message = r.Message, frames = r.Frames })
                     : ToolResult.Err(r.Error ?? "distribute_pivots failed.");
@@ -631,9 +719,9 @@ public sealed class IntegrationController : IDisposable
         _registry.Register(new ToolDef(
             "auto_rectangle",
             "Auto-detect frame rectangles from an image's pixels: every group of touching (8-connected) non-transparent pixels (alpha > 0) becomes a tight rectangle, then any rectangles whose areas overlap are merged into one enclosing rectangle. Frames are returned in reading order (top-to-bottom, then left-to-right) with pivot (0,0). 'path' selects the entry by full archive path; omit for the one on screen. A plain image entry is promoted to a spritesheet so the detected frames have a home (its pixels are unchanged); on an existing spritesheet detection is ADDITIVE: pixels already inside a frame are skipped and only newly found rectangles are appended. Marks the archive dirty (call save_archive to persist).",
-            new { type = "object", properties = new { path = new { type = "string", description = "Image or spritesheet entry path; omit for the current entry." } } },
+            new { type = "object", properties = new { path = new { type = "string", description = "Image or spritesheet entry path; omit for the current entry." }, archive = ArchiveProp } },
             IntegrationMode.Full,
-            async a => AsResult(await _host.AutoRectangleAsync(Str(a, "path")))));
+            async a => AsResult(await _host.AutoRectangleAsync(Str(a, "path"), Str(a, "archive")))));
 
         _registry.Register(new ToolDef(
             "combine_frames",
@@ -644,11 +732,11 @@ public sealed class IntegrationController : IDisposable
                 properties = new
                 {
                     indices = new { type = "array", items = new { type = "integer" }, description = "Frame indices to combine (2+); omit to use the current selection." },
-                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." }, archive = ArchiveProp,
                 },
             },
             IntegrationMode.Full,
-            async a => AsResult(await _host.CombineFramesAsync(IntArray(a, "indices"), Str(a, "path")))));
+            async a => AsResult(await _host.CombineFramesAsync(IntArray(a, "indices"), Str(a, "path"), Str(a, "archive")))));
 
         _registry.Register(new ToolDef(
             "move_frame",
@@ -660,7 +748,7 @@ public sealed class IntegrationController : IDisposable
                 {
                     index = new { type = "integer", description = "Current 0-based index of the frame to move." },
                     to = new { type = "integer", description = "Target 0-based index." },
-                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." }, archive = ArchiveProp,
                 },
                 required = new[] { "index", "to" },
             },
@@ -668,7 +756,7 @@ public sealed class IntegrationController : IDisposable
             async a =>
             {
                 int? i = Int(a, "index"); int? t = Int(a, "to");
-                return i is null || t is null ? ToolResult.Err("'index' and 'to' are required.") : AsResult(await _host.MoveFrameAsync(i.Value, t.Value, Str(a, "path")));
+                return i is null || t is null ? ToolResult.Err("'index' and 'to' are required.") : AsResult(await _host.MoveFrameAsync(i.Value, t.Value, Str(a, "path"), Str(a, "archive")));
             }));
 
         _registry.Register(new ToolDef(
@@ -682,7 +770,7 @@ public sealed class IntegrationController : IDisposable
                     index = new { type = "integer", description = "Zero-based frame index." },
                     destFile = new { type = "string", description = "Required. Absolute output file path; missing parent folders are created." },
                     format = new { type = "string", @enum = new[] { "png", "webp" } },
-                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." }, archive = ArchiveProp,
                 },
                 required = new[] { "index", "destFile" },
             },
@@ -690,7 +778,7 @@ public sealed class IntegrationController : IDisposable
             async a =>
             {
                 int? i = Int(a, "index"); string? df = Str(a, "destFile");
-                return i is null || df is null ? ToolResult.Err("'index' and 'destFile' are required.") : AsResult(await _host.ExtractFrameAsync(i.Value, df, Str(a, "format"), Str(a, "path")));
+                return i is null || df is null ? ToolResult.Err("'index' and 'destFile' are required.") : AsResult(await _host.ExtractFrameAsync(i.Value, df, Str(a, "format"), Str(a, "path"), Str(a, "archive")));
             }));
 
         _registry.Register(new ToolDef(
@@ -703,7 +791,7 @@ public sealed class IntegrationController : IDisposable
                 {
                     index = new { type = "integer", description = "Zero-based frame index." },
                     sourceFilePath = new { type = "string", description = "Absolute path of the replacement image (must equal the frame's WxH)." },
-                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." }, archive = ArchiveProp,
                 },
                 required = new[] { "index", "sourceFilePath" },
             },
@@ -711,15 +799,15 @@ public sealed class IntegrationController : IDisposable
             async a =>
             {
                 int? i = Int(a, "index"); string? sp = Str(a, "sourceFilePath");
-                return i is null || sp is null ? ToolResult.Err("'index' and 'sourceFilePath' are required.") : AsResult(await _host.ReplaceFrameAsync(i.Value, sp, Str(a, "path")));
+                return i is null || sp is null ? ToolResult.Err("'index' and 'sourceFilePath' are required.") : AsResult(await _host.ReplaceFrameAsync(i.Value, sp, Str(a, "path"), Str(a, "archive")));
             }));
 
         _registry.Register(new ToolDef(
             "export_frames_json",
             "Write a spritesheet's frame table to a JSON file on disk: {sheetW, sheetH, frames:[{index,x,y,w,h,pivotX,pivotY}]}. Each frame carries the same 'index' field get_frames returns, so the two shapes are interchangeable and import_frames_json accepts either. 'path' selects the sheet; omit for the entry on screen. (To read the frames inline instead, use get_frames, or list_entries includeFrames:true for a whole archive.)",
-            new { type = "object", properties = new { destFile = new { type = "string", description = "Required. Absolute output .json path; missing parent folders are created." }, path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } }, required = new[] { "destFile" } },
+            new { type = "object", properties = new { destFile = new { type = "string", description = "Required. Absolute output .json path; missing parent folders are created." }, path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." }, archive = ArchiveProp }, required = new[] { "destFile" } },
             IntegrationMode.Full,
-            async a => { string? df = Str(a, "destFile"); return df is null ? ToolResult.Err("'destFile' is required.") : AsResult(await _host.ExportFramesJsonAsync(df, Str(a, "path"))); }));
+            async a => { string? df = Str(a, "destFile"); return df is null ? ToolResult.Err("'destFile' is required.") : AsResult(await _host.ExportFramesJsonAsync(df, Str(a, "path"), Str(a, "archive"))); }));
 
         _registry.Register(new ToolDef(
             "import_frames_json",
@@ -745,26 +833,31 @@ public sealed class IntegrationController : IDisposable
                             },
                         },
                     },
-                    path = new { type = "string", description = "Image or spritesheet entry path; omit for the current entry." },
+                    path = new { type = "string", description = "Image or spritesheet entry path; omit for the current entry." }, archive = ArchiveProp,
                 },
             },
             IntegrationMode.Full,
             async a =>
             {
                 string? sp = Str(a, "sourceFilePath");
+                if (a.ValueKind == JsonValueKind.Object && a.TryGetProperty("frames", out var framesArg) &&
+                    framesArg.ValueKind is not (JsonValueKind.Array or JsonValueKind.Null))
+                {
+                    return ToolResult.Err($"'frames' must be an array of frame objects (got {framesArg.ValueKind.ToString().ToLowerInvariant()}).");
+                }
                 string? inline = a.ValueKind == JsonValueKind.Object && a.TryGetProperty("frames", out var fr) && fr.ValueKind == JsonValueKind.Array
                     ? fr.GetRawText() : null;
                 return sp is null && inline is null
                     ? ToolResult.Err("pass either 'frames' (inline array) or 'sourceFilePath'.")
-                    : AsResult(await _host.ImportFramesJsonAsync(sp, inline, Str(a, "path")));
+                    : AsResult(await _host.ImportFramesJsonAsync(sp, inline, Str(a, "path"), Str(a, "archive")));
             }));
 
         _registry.Register(new ToolDef(
             "delete_all_frames",
             "Remove every frame rectangle from a spritesheet (the pixels are kept). 'path' selects the sheet; omit for the entry on screen. Marks the archive dirty.",
-            new { type = "object", properties = new { path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." } } },
+            new { type = "object", properties = new { path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." }, archive = ArchiveProp } },
             IntegrationMode.Full,
-            async a => AsResult(await _host.DeleteAllFramesAsync(Str(a, "path")))));
+            async a => AsResult(await _host.DeleteAllFramesAsync(Str(a, "path"), Str(a, "archive")))));
 
         _registry.Register(new ToolDef(
             "arrange_frames",
@@ -780,12 +873,12 @@ public sealed class IntegrationController : IDisposable
                     margin = new { type = "integer", description = "Border pixels around the sheet." },
                     maxWidth = new { type = "integer", description = "Wrap width for tight mode." },
                     maxHeight = new { type = "integer", description = "Height cap (advisory)." },
-                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." }, archive = ArchiveProp,
                 },
             },
             IntegrationMode.Full,
             async a => AsResult(await _host.ArrangeFramesAsync(
-                Bool(a, "tight") ?? true, Int(a, "columns"), Int(a, "spacing"), Int(a, "margin"), Int(a, "maxWidth"), Int(a, "maxHeight"), Str(a, "path")))));
+                Bool(a, "tight") ?? true, Int(a, "columns", 1), Int(a, "spacing", 0), Int(a, "margin", 0), Int(a, "maxWidth", 1), Int(a, "maxHeight", 1), Str(a, "path"), Str(a, "archive")))));
 
         _registry.Register(new ToolDef(
             "undo",
@@ -803,13 +896,13 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "set_entry_text",
-            "Replace the text content of a data/json entry (by full path). Marks the archive dirty.",
-            new { type = "object", properties = new { path = new { type = "string" }, text = new { type = "string" } }, required = new[] { "path", "text" } },
+            "Replace the text content of a data/json entry (by full path). Marks the archive dirty. If several open archives hold the path, pass 'archive' (full path or base name) or the call is refused naming them.",
+            new { type = "object", properties = new { path = new { type = "string" }, text = new { type = "string" }, archive = ArchiveProp }, required = new[] { "path", "text" } },
             IntegrationMode.Full,
             async a =>
             {
                 string? path = Str(a, "path"); string? text = Str(a, "text");
-                return path is null || text is null ? ToolResult.Err("'path' and 'text' are required.") : AsResult(await _host.SetEntryTextAsync(path, text));
+                return path is null || text is null ? ToolResult.Err("'path' and 'text' are required.") : AsResult(await _host.SetEntryTextAsync(path, text, Str(a, "archive")));
             }));
 
         _registry.Register(new ToolDef(
@@ -835,32 +928,32 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "replace_entry",
-            "Replace an existing entry's content in place from a file on disk (images/spritesheets decode the file to RGBA and update dimensions; other types take the raw bytes).",
-            new { type = "object", properties = new { path = new { type = "string" }, sourceFilePath = new { type = "string" } }, required = new[] { "path", "sourceFilePath" } },
+            "Replace an existing entry's content in place from a file on disk (images/spritesheets decode the file to RGBA and update dimensions; other types take the raw bytes). If several open archives hold the path, pass 'archive' (full path or base name) or the call is refused naming them.",
+            new { type = "object", properties = new { path = new { type = "string" }, sourceFilePath = new { type = "string" }, archive = ArchiveProp }, required = new[] { "path", "sourceFilePath" } },
             IntegrationMode.Full,
             async a =>
             {
                 string? path = Str(a, "path"); string? sp = Str(a, "sourceFilePath");
-                return path is null || sp is null ? ToolResult.Err("'path' and 'sourceFilePath' are required.") : AsResult(await _host.ReplaceEntryAsync(path, sp));
+                return path is null || sp is null ? ToolResult.Err("'path' and 'sourceFilePath' are required.") : AsResult(await _host.ReplaceEntryAsync(path, sp, Str(a, "archive")));
             }));
 
         _registry.Register(new ToolDef(
             "rename_entry",
-            "Rename/move an entry or a whole folder prefix (oldPath -> newPath). Marks the archive dirty.",
-            new { type = "object", properties = new { oldPath = new { type = "string" }, newPath = new { type = "string" } }, required = new[] { "oldPath", "newPath" } },
+            "Rename/move an entry or a whole folder prefix (oldPath -> newPath). Marks the archive dirty. If several open archives hold the path, pass 'archive' (full path or base name) or the call is refused naming them.",
+            new { type = "object", properties = new { oldPath = new { type = "string" }, newPath = new { type = "string" }, archive = ArchiveProp }, required = new[] { "oldPath", "newPath" } },
             IntegrationMode.Full,
             async a =>
             {
                 string? op = Str(a, "oldPath"); string? np = Str(a, "newPath");
-                return op is null || np is null ? ToolResult.Err("'oldPath' and 'newPath' are required.") : AsResult(await _host.RenameEntryAsync(op, np));
+                return op is null || np is null ? ToolResult.Err("'oldPath' and 'newPath' are required.") : AsResult(await _host.RenameEntryAsync(op, np, Str(a, "archive")));
             }));
 
         _registry.Register(new ToolDef(
             "delete_entry",
-            "Delete an entry, or a whole folder if the path is a folder prefix. No confirmation (Full mode is authorized). Marks the archive dirty.",
-            new { type = "object", properties = new { path = new { type = "string" } }, required = new[] { "path" } },
+            "Delete an entry, or a whole folder if the path is a folder prefix. No confirmation (Full mode is authorized). Marks the archive dirty. If several open archives hold the path, pass 'archive' (full path or base name) or the call is refused naming them.",
+            new { type = "object", properties = new { path = new { type = "string" }, archive = ArchiveProp }, required = new[] { "path" } },
             IntegrationMode.Full,
-            async a => { string? path = Str(a, "path"); return path is null ? ToolResult.Err("'path' is required.") : AsResult(await _host.DeleteEntryAsync(path)); }));
+            async a => { string? path = Str(a, "path"); return path is null ? ToolResult.Err("'path' is required.") : AsResult(await _host.DeleteEntryAsync(path, Str(a, "archive"))); }));
 
         _registry.Register(new ToolDef(
             "save_archive",
@@ -891,13 +984,13 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "extract_entry",
-            "Extract one entry to a file on disk. BOTH 'path' (the entry) and 'destFile' (the output) are required. Missing parent folders of destFile are created. Images/spritesheets are re-encoded (format inferred from destFile's extension, or 'format' png/webp); other types are written raw.",
+            "Extract one entry to a file on disk (pass 'archive' when several open archives hold the path). BOTH 'path' (the entry) and 'destFile' (the output) are required. Missing parent folders of destFile are created. Images/spritesheets are re-encoded (format inferred from destFile's extension, or 'format' png/webp); other types are written raw.",
             new
             {
                 type = "object",
                 properties = new
                 {
-                    path = new { type = "string", description = "Required. The entry path inside the archive (e.g. 'sprites/hero.spr')." },
+                    path = new { type = "string", description = "Required. The entry path inside the archive (e.g. 'sprites/hero.spr')." }, archive = ArchiveProp,
                     destFile = new { type = "string", description = "Required. Absolute output file path; missing parent folders are created." },
                     format = new { type = "string", @enum = new[] { "png", "webp" } },
                 },
@@ -907,15 +1000,38 @@ public sealed class IntegrationController : IDisposable
             async a =>
             {
                 string? path = Str(a, "path"); string? df = Str(a, "destFile");
-                return path is null || df is null ? ToolResult.Err("'path' and 'destFile' are required.") : AsResult(await _host.ExtractEntryAsync(path, df, Str(a, "format")));
+                return path is null || df is null ? ToolResult.Err("'path' and 'destFile' are required.") : AsResult(await _host.ExtractEntryAsync(path, df, Str(a, "format"), Str(a, "archive")));
             }));
 
         _registry.Register(new ToolDef(
             "extract_all",
-            "Extract an entire archive to a folder on disk (images re-encoded in the configured format). 'archive' picks which open archive; omit for the active one.",
+            "Extract an entire archive to a folder on disk (images re-encoded in the configured format). 'archive' picks which open archive; omit for the active one. The work runs off the UI thread so the app stays responsive, but the reply is still sent only when it finishes: a very large archive can outlast your client's tool timeout (the extract keeps going). Refused while a save of that archive is writing.",
             new { type = "object", properties = new { destDir = new { type = "string", description = "Required. Absolute output folder; created (with any missing parents) if absent." }, archive = new { type = "string" } }, required = new[] { "destDir" } },
             IntegrationMode.Full,
             async a => { string? dd = Str(a, "destDir"); return dd is null ? ToolResult.Err("'destDir' is required.") : AsResult(await _host.ExtractAllAsync(Str(a, "archive"), dd)); }));
+
+        _registry.Register(new ToolDef(
+            "set_split",
+            "Set an open archive's split policy: 'partSizeMB' > 0 caps each saved file at that many MB (spilling into .hbap1 / .hbap2 ... parts); 0 writes a single file. The policy is pending (the archive is marked dirty) until save_archive writes it. Refused ({ok:false,error}) for a negative size, a size under 1 MB, or one below the smallest workable part size for the archive as it stands (the error names that minimum); a save checks again, since later edits can grow the directory. The global default is not changed. This is the action the 'too small' save refusal tells you to take with a larger size.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    archive = new { type = "string", description = "Full path or base name of the open archive." },
+                    partSizeMB = new { type = "integer", description = "Part size in MB; 0 = a single file." },
+                },
+                required = new[] { "archive", "partSizeMB" },
+            },
+            IntegrationMode.Full,
+            async a =>
+            {
+                string? archive = Str(a, "archive");
+                int? mb = Int(a, "partSizeMB", 0, 1_000_000);
+                return archive is null || mb is null
+                    ? ToolResult.Err("'archive' and 'partSizeMB' are required.")
+                    : AsResult(await _host.SetSplitAsync(archive, mb.Value));
+            }));
 
         _registry.Register(new ToolDef(
             "set_setting",
@@ -929,52 +1045,25 @@ public sealed class IntegrationController : IDisposable
             }));
     }
 
-    private static string? Str(JsonElement a, string name) =>
-        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
-            ? v.GetString() : null;
+    // Argument parsing lives in ToolArgs: a wrong-typed or out-of-range value throws ToolArgException,
+    // which the dispatcher reports as {ok:false,error} naming the argument (WB-0054).
+    private static string? Str(JsonElement a, string name) => ToolArgs.Str(a, name);
 
-    // A number argument that may be fractional (the pivot-distribution endpoints), unlike Int.
-    private static double? Num(JsonElement a, string name) =>
-        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetDouble(out var d)
-            ? d : null;
+    private static double? Num(JsonElement a, string name) => ToolArgs.Num(a, name);
 
-    // Integer argument. A JSON number written with a decimal point (80.0) fails TryGetInt32, and a
-    // model emitting that shape is common enough that silently ignoring the argument is the worst
-    // outcome - so accept any numerically integral value, and only reject genuinely fractional ones.
-    private static int? Int(JsonElement a, string name)
-    {
-        if (a.ValueKind != JsonValueKind.Object || !a.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Number)
-        {
-            return null;
-        }
-        if (v.TryGetInt32(out int i))
-        {
-            return i;
-        }
-        return v.TryGetDouble(out double d) && d == Math.Floor(d) && d >= int.MinValue && d <= int.MaxValue
-            ? (int)d : null;
-    }
+    private static int? Int(JsonElement a, string name, int min = int.MinValue, int max = int.MaxValue) =>
+        ToolArgs.Int(a, name, min, max);
 
-    private static int[] IntArray(JsonElement a, string name)
-    {
-        if (a.ValueKind != JsonValueKind.Object || !a.TryGetProperty(name, out var v) || v.ValueKind != JsonValueKind.Array)
-        {
-            return Array.Empty<int>();
-        }
-        var list = new List<int>();
-        foreach (var el in v.EnumerateArray())
-        {
-            if (el.ValueKind == JsonValueKind.Number && el.TryGetInt32(out int i))
-            {
-                list.Add(i);
-            }
-        }
-        return list.ToArray();
-    }
+    private static int[] IntArray(JsonElement a, string name) => ToolArgs.IntArray(a, name);
 
-    private static bool? Bool(JsonElement a, string name) =>
-        a.ValueKind == JsonValueKind.Object && a.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)
-            ? v.GetBoolean() : null;
+    private static bool? Bool(JsonElement a, string name) => ToolArgs.Bool(a, name);
 
     private static readonly object EmptySchema = new { type = "object", properties = new { } };
+
+    // The optional 'archive' argument of every path-taking tool (WB-0049).
+    private static readonly object ArchiveProp = new
+    {
+        type = "string",
+        description = "Full path or base name of the open archive holding 'path'. Omit it when only one open archive has the path; if several do, the call is refused naming them.",
+    };
 }

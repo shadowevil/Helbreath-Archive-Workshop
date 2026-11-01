@@ -1,3 +1,19 @@
-﻿## The main window's logic is moved into small tested classes
+﻿## The ticket backlog is cleared: safer edits and saves, large archives, and stricter tools
 
-Summary: Behind-the-scenes work only: opening archives, checking keys, building the file tree and finding frames now have automated tests; nothing changes in the app. (2026-10-31)
+**Fixed**
+- Editing or undoing on an entry that cannot be read no longer risks closing the app, and undo and redo keep image changes across a save.
+- Deleting the entry on screen, or reloading or closing its archive, clears the viewer.
+- Arranging or replacing a sprite sheet keeps its logical size in proportion.
+- A split archive whose part size is too small now says the smallest size that works.
+- Saving very large archives is faster and uses far less memory.
+
+**Added**
+- When an interrupted save left temporary files behind, the Workbench offers to finish it, and File > Finish interrupted save... does it by hand.
+- Replace entry can be undone.
+
+**Changed**
+- Changing how an archive is split counts as an unsaved change; changing the compression level says it applies at the next save.
+- Extracting a whole archive no longer freezes the window, and the archive is protected from changes while it runs.
+- Rename, Add File and New Folder refuse invalid names instead of trimming or ignoring them.
+
+Summary: Every open ticket was worked through: edits, undo and saves are safer, interrupted saves can be finished, and large archives and many open archives perform well. (2026-10-31)

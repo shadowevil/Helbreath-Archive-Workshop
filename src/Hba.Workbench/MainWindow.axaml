@@ -19,6 +19,7 @@
         <MenuItem Header="File">
           <MenuItem Header="New .hba..." Click="OnNew" />
           <MenuItem Header="Open .hba..." Click="OnOpenClick" />
+          <MenuItem Header="Finish interrupted save..." Click="OnFinishSaveClick" />
           <MenuItem Header="Keys..." Click="OnKeysClick" />
           <Separator />
           <MenuItem Header="Save" Click="OnSave" InputGesture="Ctrl+S" />

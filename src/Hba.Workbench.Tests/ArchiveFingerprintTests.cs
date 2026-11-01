@@ -97,6 +97,48 @@ public sealed class ArchiveFingerprintTests : IDisposable
         Assert.NotEqual(clean, ArchiveFingerprint.Compute(a));
     }
 
+    // The pre-WB-0048 fingerprint: every field gathered in one buffer, then hashed in one shot.
+    private static byte[] OneShot(Archive archive)
+    {
+        var buf = new List<byte>();
+        void U16(ushort v) { buf.Add((byte)v); buf.Add((byte)(v >> 8)); }
+        void U32(uint v) { buf.Add((byte)v); buf.Add((byte)(v >> 8)); buf.Add((byte)(v >> 16)); buf.Add((byte)(v >> 24)); }
+        foreach (var e in archive.EntriesUnsorted())
+        {
+            buf.AddRange(Encoding.UTF8.GetBytes(e.Path));
+            buf.Add((byte)e.Type);
+            buf.AddRange(e.ContentHash);
+            switch (e.Type)
+            {
+                case EntryType.Spritesheet when e.Sheet is { } s:
+                    U16(s.SheetW); U16(s.SheetH); U16(s.LogicalW); U16(s.LogicalH); U32((uint)s.Frames.Count);
+                    foreach (var f in s.Frames) { U16(f.X); U16(f.Y); U16(f.W); U16(f.H); U16((ushort)f.PivotX); U16((ushort)f.PivotY); }
+                    break;
+                case EntryType.Image when e.Image is { } im:
+                    U16(im.Width); U16(im.Height); U16(im.LogicalW); U16(im.LogicalH);
+                    break;
+                case EntryType.Audio when e.Audio is { } au:
+                    U32(au.SampleRate); U16(au.Channels); U16((ushort)au.Codec); U32(au.FrameCount);
+                    break;
+            }
+        }
+        return Hashing.HashContent(buf.ToArray());
+    }
+
+    [Fact]
+    public void Streaming_fingerprint_equals_the_one_shot_digest_of_the_same_bytes()
+    {
+        using var a = Sample();
+        a.Add(new Entry
+        {
+            Path = "img/" + new string('x', 400) + "/été", // longer than the first path buffer, non-ASCII
+            Type = EntryType.Image,
+            Raw = new byte[2 * 2 * 4],
+            Image = new ImageMeta { Width = 2, Height = 2, LogicalW = 4, LogicalH = 4 },
+        });
+        Assert.Equal(OneShot(a), ArchiveFingerprint.Compute(a));
+    }
+
     [Fact]
     public void Hash_survives_a_save_and_reopen()
     {

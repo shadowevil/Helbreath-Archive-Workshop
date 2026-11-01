@@ -1,0 +1,26 @@
+{
+  "id": "WB-0050",
+  "summary": "Hba.Core gives no minimum part size and no typed refusal for a too-small spanned part",
+  "status": "blocked",
+  "severity": "low",
+  "owner_area": "ui",
+  "target_patch": "wb-20",
+  "tags": [
+    17,
+    14,
+    2
+  ],
+  "author": "ui",
+  "created": "2026-11-01T00:07:07Z",
+  "updated": "2026-11-01T00:20:14Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/SplitLimit.cs"
+    ],
+    "tickets": [
+      "WB-0023"
+    ]
+  },
+  "body": "Found by `ui` on 2026-10-31 while fixing WB-0023 (hba-lib junction at master 0fb5e8c). Code reading plus a unit test; the numbers below are read from the source, not measured.\n\n**Gap.** `Archive.SaveSplit` refuses a part cap smaller than its fixed overhead with a plain `InvalidOperationException(\"part size N is too small to hold the archive directory\")` (`Hba.Core/Archive.cs`, `primaryDataCap < Format.DataAlignment`). The overhead is header (128) + footer + a fixed 1 MiB parts-table reserve + the trailer (dictionary section, meta, paths, index, hash table), and none of it is exposed. So the Workbench can neither say the smallest part size that would work, nor recognise the refusal except by matching its message text (`SplitLimit.IsPartTooSmall`, pinned by `SplitLimitTests`).\n\nConsequence today: a 1 MiB part size can never be saved (1 MiB minus the 1 MiB reserve is always below zero), and the Workbench's refusal can only say \"at least 2 MB\", which is a floor, not a guaranteed minimum for an archive with a large directory.\n\n**Ask (hba-lib).**\n1. A way to get the minimum workable part size for an archive as it stands, for example `long Archive.MinPartSizeBytes(ReadOnlySpan<byte> key = default)` (or the trailer length), so the Workbench can name it.\n2. A typed refusal (for example `PartSizeTooSmallException : InvalidOperationException` carrying `PartSizeBytes` and `MinimumBytes`) so callers catch it by type, not by message.\n\nOptional: whether the 1 MiB parts-table reserve could shrink for small archives, so a 1 MiB part becomes savable.\n\n**Also seen (same build, not this ask):** `Hba.Core/Archive.cs(754,36): warning CS8602` appears in every Workshop Release build.\n\n**Handed upstream, 2026-10-31:** sent to the hba-lib session with the asks above. Blocked here until it lands; the Workbench's message-text match (`SplitLimit.IsPartTooSmall`, pinned by a test) and the \"at least 2 MB\" floor stay meanwhile.\n\n**Filed upstream, 2026-10-31:** hba-lib HBA-0062 (C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\hba-lib\\.claude\\tickets\\HBA-0062.json) and HBA-0063 (C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\hba-lib\\.claude\\tickets\\HBA-0063.json).\n\n**Update, ui, 2026-10-31 (set B):** delivered upstream while this set was in progress (HBA-0062): `PartSizeTooSmallException : InvalidOperationException` with `PartSizeBytes` / `MinimumBytes`, `Archive.MinPartSizeBytes()`, and a parts-table reserve that now scales with the entry count (8 + 8 * min(count, 65535) bytes) instead of a fixed 1 MiB, so a 1 MiB part now saves a small archive. The Workbench now catches the exception by type and names the minimum, rounded up to whole MB (`SplitLimit.Message`, `SplitLimitTests`). The CS8602 warning in Hba.Core no longer appears in the Release build. Nothing left to ask here; ready to close.\n"
+}

@@ -31,6 +31,10 @@ public partial class MainWindow
     // Shared by the canvas Combine menu and the combine_frames automation tool.
     private (bool Ok, string Msg) CombineFramesByIndices(Entry entry, OpenArchive owner, IReadOnlyList<int> indices)
     {
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
         if (entry.Sheet is not { } sheet)
         {
             return (false, "Combine needs a spritesheet entry.");
@@ -61,6 +65,10 @@ public partial class MainWindow
     // thin UI wrapper that surfaces the result in the status bar.
     private (bool Ok, string Msg) DeleteFrameCore(Entry entry, OpenArchive owner, int index)
     {
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
         if (entry.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
         {
             return (false, $"frame index {index} out of range.");
@@ -78,6 +86,10 @@ public partial class MainWindow
     // Centers one frame's pivot. Shared core (tree/canvas menus + center_pivot tool) plus a UI wrapper.
     private (bool Ok, string Msg) CenterPivotFrameCore(Entry entry, OpenArchive owner, int index)
     {
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
         if (entry.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
         {
             return (false, $"frame index {index} out of range.");
@@ -97,6 +109,10 @@ public partial class MainWindow
     // Move up (to = from-1), Move down (to = from+1), Set index, drag-drop, and the move_frame tool.
     private (bool Ok, string Msg) MoveFrameCore(Entry entry, OpenArchive owner, int from, int to)
     {
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
         if (entry.Sheet is not { } sheet)
         {
             return (false, "Move needs a spritesheet entry.");
@@ -163,6 +179,10 @@ public partial class MainWindow
 
     private (bool Ok, string Msg) ReplaceFrameCore(Entry entry, OpenArchive owner, int index, byte[] imageBytes)
     {
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
         if (entry.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
         {
             return (false, $"frame index {index} out of range.");
@@ -179,8 +199,12 @@ public partial class MainWindow
         {
             return (false, $"image is {iw}x{ih} but frame {index} is {f.W}x{f.H} - the replacement must match the frame size exactly.");
         }
-        PushUndoFor(entry, false);
-        entry.Raw = SheetMath.SheetWithFrameReplaced(entry.Raw, w, h, f, rgba);
+        if (!TryReadPayload(entry, out byte[] sheetRgba, out string readError))
+        {
+            return (false, readError);
+        }
+        PushUndoFor(entry, false, sheetRgba); // the step keeps the pixels being replaced
+        entry.Raw = SheetMath.SheetWithFrameReplaced(sheetRgba, w, h, f, rgba);
         entry.ContentHash = Hba.Core.Hashing.HashContent(entry.Raw);
         MarkDirty(owner);
         if (ReferenceEquals(_currentEntry, entry))
@@ -211,6 +235,10 @@ public partial class MainWindow
     // plain image (or a sheet with no frames) is fine - importing is how you give it frames.
     private (bool Ok, string Msg) ImportFramesJsonCore(Entry entry, OpenArchive owner, string json)
     {
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
         if (entry.Type is not (EntryType.Image or EntryType.Spritesheet) || !IsExtractableImage(entry, out int w, out int h))
         {
             return (false, "importing frames needs an image or spritesheet entry with viewable pixels.");
@@ -412,6 +440,10 @@ public partial class MainWindow
     // confirmed delete and the delete_all_frames tool.
     private (bool Ok, string Msg) DeleteAllFramesCore(Entry entry, OpenArchive owner)
     {
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
         if (entry.Sheet is not { Frames.Count: > 0 } sheet)
         {
             return (false, "No frames to delete.");
@@ -432,26 +464,59 @@ public partial class MainWindow
             StatusText.Text = "Arrange needs a spritesheet with frames and viewable pixels.";
             return;
         }
-        var result = await ArrangeDialog.Show(this, entry.Raw, w, h, entry.Sheet!.Frames);
-        if (result is not null)
+        if (ExtractBusy(owner) is not null)
         {
-            StatusText.Text = ApplyArrangeResult(entry, owner, result).Msg;
+            return;
         }
+        if (!TryReadPayload(entry, out byte[] raw, out string readError))
+        {
+            StatusText.Text = readError;
+            return;
+        }
+        byte[] hashBefore = (byte[])entry.ContentHash.Clone();
+        var framesBefore = new List<Frame>(entry.Sheet!.Frames);
+        var result = await ArrangeDialog.Show(this, raw, w, h, entry.Sheet!.Frames);
+        if (result is null)
+        {
+            return;
+        }
+        // The dialog packed the pixels and frame table it was shown: apply only if they are still the
+        // sheet's, and the sheet is still in an open archive.
+        string? stale =
+            !_open.Contains(owner) || !HoldsEntry(owner, entry) ? $"{owner.BaseName} was closed or {entry.Path} removed"
+            : !entry.ContentHash.AsSpan().SequenceEqual(hashBefore) ? $"the pixels of {entry.Path} changed"
+            : entry.Sheet is not { } now || !now.Frames.SequenceEqual(framesBefore) ? $"the frame table of {entry.Path} changed"
+            : null;
+        if (stale is not null)
+        {
+            StatusText.Text = $"Arrange not applied: {stale} while the dialog was open.";
+            return;
+        }
+        StatusText.Text = ApplyArrangeResult(entry, owner, result, raw).Msg;
     }
 
     // Applies a packed result to the sheet in place (new pixels + size + frame table). Shared by
-    // the arrange dialog's Apply and the arrange_frames tool.
-    private (bool Ok, string Msg) ApplyArrangeResult(Entry entry, OpenArchive owner, ArrangeResult result)
+    // the arrange dialog's Apply and the arrange_frames tool. `before` is the payload the result was
+    // packed from, when the caller holds it: the undo step keeps it (it is read here otherwise), so
+    // undo works even if the entry was unloaded meanwhile (an auto-save during the dialog).
+    private (bool Ok, string Msg) ApplyArrangeResult(Entry entry, OpenArchive owner, ArrangeResult result, byte[]? before = null)
     {
         if (entry.Sheet is not { } sheet)
         {
             return (false, "Arrange needs a spritesheet entry.");
         }
-        PushUndoFor(entry, false);
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
+        if (before is null && TryReadPayload(entry, out byte[] read, out _))
+        {
+            before = read;
+        }
+        PushUndoFor(entry, false, before);
         entry.Raw = result.Rgba;
         entry.ContentHash = Hba.Core.Hashing.HashContent(entry.Raw);
-        sheet.SheetW = (ushort)result.Width;
-        sheet.SheetH = (ushort)result.Height;
+        LogicalSize.Resize(sheet, result.Width, result.Height); // the logical size follows the atlas (WB-0026)
         sheet.Frames.Clear();
         sheet.Frames.AddRange(result.Frames);
         MarkDirty(owner);

@@ -101,7 +101,14 @@ public partial class MainWindow
     private async System.Threading.Tasks.Task<bool> OpenWithKeyPromptAsync(string path)
     {
         string name = System.IO.Path.GetFileName(path);
-        bool ok = (await LoadArchiveAsync(path)).Ok;
+        var first = await LoadArchiveAsync(path);
+        bool ok = first.Ok;
+        if (!ok && _openFailure == OpenFailure.Other && first.PendingSaveFiles is { } leftovers)
+        {
+            // A save of it was interrupted: offer to finish it, then open the finished set (WB-0015).
+            var (finished, finishKey) = await OfferFinishSaveAsync(path, leftovers);
+            return finished && await OpenAfterFinishAsync(path, finishKey);
+        }
         while (!ok)
         {
             if (_openFailure == OpenFailure.Other)
@@ -141,6 +148,29 @@ public partial class MainWindow
     // with a keyfile prompt. LoadArchiveAsync itself never shows UI; it sets this (as it finishes) and
     // leaves the text in StatusText. (OpenFailure and OpenAttempt are ArchiveOpener's.)
     private OpenFailure _openFailure;
+
+    // The interrupted-save ".tmp" files the open that is finishing found next to its set (set by
+    // LoadArchiveCoreAsync under the open gate, read back by LoadArchiveAsync into its LoadOutcome).
+    private IReadOnlyList<string>? _pendingSaveFiles;
+
+    // The open copy of `path` (same file, as the swap in LoadArchiveCoreAsync matches it) while
+    // extract_all is reading it; null otherwise.
+    private OpenArchive? ExtractingCopyOf(string path) =>
+        _open.FirstOrDefault(o => o.Extracting && string.Equals(o.Path, path, System.StringComparison.OrdinalIgnoreCase));
+
+    // Archive.FindSaveTempFiles for `path`, or null when there are none or they cannot be listed.
+    private static IReadOnlyList<string>? PendingSaveFilesOf(string path)
+    {
+        try
+        {
+            var found = Archive.FindSaveTempFiles(path);
+            return found.Count > 0 ? found.Select(System.IO.Path.GetFullPath).ToList() : null;
+        }
+        catch (System.Exception)
+        {
+            return null;
+        }
+    }
 
     // Opens run one at a time (a SemaphoreSlim, so a queued open waits without blocking the UI):
     // File > Open, the command line, a forwarded hand-off, the key prompt, a reload and MCP opens all
@@ -183,9 +213,10 @@ public partial class MainWindow
         try
         {
             StatusText.Text = $"Opening {name}..."; // again: it may have queued behind another open
+            _pendingSaveFiles = null;
             var (ok, failure, message) = await LoadArchiveCoreAsync(path, name, onlyKey, keySource, remember, replacing, baseline);
             _openFailure = failure; // set only as the open finishes, never while another is running
-            return new LoadOutcome(ok, message);
+            return new LoadOutcome(ok, message, ok ? null : _pendingSaveFiles);
         }
         finally
         {
@@ -208,6 +239,12 @@ public partial class MainWindow
             return (ok, failure, message);
         }
 
+        // Re-opening (or reloading) an archive that extract_all is reading would swap it out from
+        // under the extract: refused before anything is opened.
+        if (ExtractingCopyOf(path) is { } extracting)
+        {
+            return Done(false, OpenFailure.Other, $"{extracting.BaseName} is being extracted; retry when it finishes.");
+        }
         if (onlyKey is { Length: 0 })
         {
             onlyKey = null; // an unencrypted archive's own key is empty: no key supplied
@@ -243,7 +280,26 @@ public partial class MainWindow
         }
         if (attempt.Archive is not { } archive)
         {
-            return Done(false, attempt.Failure, attempt.Error ?? $"Could not open {name}.");
+            string error = attempt.Error ?? $"Could not open {name}.";
+            if (attempt.Failure == OpenFailure.Other && PendingSaveFilesOf(path) is { } pending)
+            {
+                // The set may be one a save was interrupted in: point at the repair (WB-0015).
+                _pendingSaveFiles = pending;
+                // One sentence after the open's own message, which may or may not end in a period.
+                string head = error.TrimEnd();
+                if (!head.EndsWith('.') && !head.EndsWith('!') && !head.EndsWith('?'))
+                {
+                    head += ".";
+                }
+                error = $"{head} Interrupted save files were found ({pending.Count}): finish the save first " +
+                        "(File > Finish interrupted save..., or the finish_save tool).";
+            }
+            return Done(false, attempt.Failure, error);
+        }
+        if (ExtractingCopyOf(path) is { } late)
+        {
+            archive.Dispose(); // an extract of the open copy started while this was opening
+            return Done(false, OpenFailure.Other, $"{late.BaseName} is being extracted; retry when it finishes.");
         }
         if (_windowClosed)
         {
@@ -284,6 +340,7 @@ public partial class MainWindow
                     ? new SplitConfig(true, (int)System.Math.Max(1, archive.PartSizeBytes / (1024 * 1024)))
                     : new SplitConfig(_settings.SplitByDefault, _settings.PartSizeMB),
             };
+            owner.SavedSplit = owner.Split; // nothing pending at open (WB-0021)
             var root = new TreeNode
             {
                 Name = RootLabel(owner, dirty: false),
@@ -372,22 +429,13 @@ public partial class MainWindow
             dialog.Close(); // its "Go to entry" would aim at the departing archive
         }
         // If the viewer is showing an entry from the departing archive, tear the view down: its
-        // canvas / frame editor / animation window all hold that Entry by reference.
-        bool viewingOld = _currentEntry is { } cur && old.Archive.EntriesUnsorted().Any(e => ReferenceEquals(e, cur));
+        // canvas / frame editor / animation window all hold that Entry by reference. That includes
+        // an entry no other open archive holds (one already deleted from `old`, WB-0024).
+        bool viewingOld = _currentEntry is { } cur
+            && !_open.Any(o => !ReferenceEquals(o, old) && HoldsEntry(o, cur));
         if (viewingOld)
         {
-            SupersedeView(); // a decode still running for it must not bring the view back
-            if (_animationWindow is not null)
-            {
-                _animationWindow.Close();
-                _animationWindow = null;
-            }
-            _currentEntry = null;
-            _currentCanvas = null;
-            _currentFrameEditor = null;
-            TabStrip.IsVisible = false;
-            Breadcrumb.IsVisible = false;
-            ShowPlaceholder(replacement is null && _open.Count <= 1
+            ClearCurrentView(replacement is null && _open.Count <= 1
                 ? "Open a .hba archive to browse its contents."
                 : "Select an entry to inspect it.");
         }

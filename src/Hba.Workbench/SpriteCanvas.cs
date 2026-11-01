@@ -78,6 +78,13 @@ public sealed class SpriteCanvas : Control
     // The bool is a coalesce hint (true = group rapid changes into one undo step).
     public event Action<bool>? BeforeEdit;
 
+    // Asked before an interactive edit starts (a pivot click, a corner resize, a new rectangle); false
+    // refuses it and the press only selects / pans. The host answers false while the archive is being
+    // extracted. Null allows every edit.
+    public Func<bool>? CanEdit { get; set; }
+
+    private bool EditAllowed => CanEdit?.Invoke() ?? true;
+
     // Raised on right-click with the frame index under the cursor (-1 if none), so the host can
     // pop a canvas context menu (Combine / Center pivot / Delete).
     public event Action<int>? FrameContextRequested;
@@ -399,7 +406,7 @@ public sealed class SpriteCanvas : Control
         if (props.IsMiddleButtonPressed)
         {
             int sel = SelectedIndex;
-            if (_bitmap is not null && sel >= 0 && sel < _frames.Count)
+            if (_bitmap is not null && sel >= 0 && sel < _frames.Count && EditAllowed)
             {
                 BeforeEdit?.Invoke(false);
                 var img = ToImage(pos);
@@ -442,7 +449,7 @@ public sealed class SpriteCanvas : Control
         e.Pointer.Capture(this);
 
         // Shift-drag: draw a brand-new frame rectangle.
-        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && _bitmap is not null)
+        if (e.KeyModifiers.HasFlag(KeyModifiers.Shift) && _bitmap is not null && EditAllowed)
         {
             BeforeEdit?.Invoke(false);
             _mode = DragMode.DrawNew;
@@ -453,7 +460,7 @@ public sealed class SpriteCanvas : Control
 
         // Corner handle of the selected frame: start a visual resize.
         int corner = HitTestHandle(pos);
-        if (corner >= 0)
+        if (corner >= 0 && EditAllowed)
         {
             BeforeEdit?.Invoke(false);
             _mode = DragMode.ResizeCorner;
@@ -509,6 +516,13 @@ public sealed class SpriteCanvas : Control
             }
             return;
         }
+        if (_mode is DragMode.ResizeCorner or DragMode.DrawNew && !EditAllowed)
+        {
+            // Editing stopped mid-drag (an extract started): end the drag here. A resized frame stays
+            // as the last allowed step left it; a rectangle being drawn is dropped.
+            EndDrag(e.Pointer);
+            return;
+        }
         if (_mode == DragMode.Pan && _lastDrag is { } last)
         {
             _offset += pos - last;
@@ -538,7 +552,7 @@ public sealed class SpriteCanvas : Control
             return;
         }
 
-        if (_mode == DragMode.DrawNew && _bitmap is not null)
+        if (_mode == DragMode.DrawNew && _bitmap is not null && EditAllowed)
         {
             int x = (int)Math.Round(Math.Min(_drawStartImg.X, _drawCurrentImg.X));
             int y = (int)Math.Round(Math.Min(_drawStartImg.Y, _drawCurrentImg.Y));
@@ -558,10 +572,15 @@ public sealed class SpriteCanvas : Control
                 FrameChanged?.Invoke(SelectedIndex);
             }
         }
+        EndDrag(e.Pointer);
+    }
+
+    private void EndDrag(IPointer pointer)
+    {
         _mode = DragMode.None;
         _lastDrag = null;
         _resizeCorner = -1;
-        e.Pointer.Capture(null);
+        pointer.Capture(null);
         InvalidateVisual();
     }
 

@@ -19,52 +19,89 @@ namespace Hba.Workbench;
 // and Full-level content mutation / save / delete / extract.
 public partial class MainWindow : IAutomationHost
 {
-    private const int TextCap = 200_000; // cap decoded text returned by get_entry
-
     public Task<AppState> GetStateAsync() => OnUi(BuildState);
 
     public Task<ScreenshotResult> ScreenshotAsync(string? target) => OnUi(() => CaptureWindows(target));
 
     // --- observe ---------------------------------------------------------------------
 
-    public Task<IReadOnlyList<EntryInfo>> ListEntriesAsync(string? archivePath, bool includeFrames) => OnUi(() =>
+    // archivePath null lists EVERY open archive, each entry tagged with its archive's full path (the
+    // value to pass back as 'archive'); a named archive lists just that one, untagged. Only the page
+    // that is returned is described, so a prefix/offset/limit read of a huge archive stays cheap.
+    public Task<EntryListing> ListEntriesAsync(string? archivePath, bool includeFrames, int offset = 0, int? limit = null, string? prefix = null) => OnUi(() =>
     {
-        var owner = OwnerFor(archivePath);
-        IReadOnlyList<EntryInfo> list = owner is null
-            ? Array.Empty<EntryInfo>()
-            : owner.Archive.Entries().Select(e => includeFrames ? DescribeWithFrames(e) : Describe(e)).ToList();
-        return list;
+        IReadOnlyList<OpenArchive> sources;
+        bool tag = string.IsNullOrEmpty(archivePath);
+        if (tag)
+        {
+            sources = _open.ToList();
+        }
+        else
+        {
+            if (AmbiguousArchive(archivePath) is { } ambiguous)
+            {
+                return new EntryListing(false, ambiguous, 0, Array.Empty<EntryInfo>());
+            }
+            var owner = OwnerFor(archivePath);
+            if (owner is null)
+            {
+                return new EntryListing(false, $"no open archive matches '{archivePath}'.", 0, Array.Empty<EntryInfo>());
+            }
+            sources = new[] { owner };
+        }
+        var all = new List<(OpenArchive Owner, Entry Entry)>();
+        foreach (var o in sources)
+        {
+            foreach (var e in o.Archive.Entries())
+            {
+                all.Add((o, e));
+            }
+        }
+        var (total, page) = EntryPaging.Apply(all, t => t.Entry.Path, prefix, offset, limit);
+        var list = page.Select(t =>
+        {
+            var info = includeFrames ? DescribeWithFrames(t.Entry) : Describe(t.Entry);
+            return tag ? info with { Archive = t.Owner.Path } : info;
+        }).ToList();
+        return new EntryListing(true, null, total, list);
     });
 
-    public Task<EntryDetail?> GetEntryAsync(string path, bool includeText) => OnUi<EntryDetail?>(() =>
+    public Task<EntryDetailResult> GetEntryAsync(string path, bool includeText, string? archive = null, int offset = 0, int maxChars = TextWindow.DefaultMaxChars) => OnUi(() =>
     {
-        if (FindEntry(path) is not { } hit)
+        if (FindEntry(path, archive, out var err) is not { } hit)
         {
-            return null;
+            return new EntryDetailResult(null, err);
         }
         var e = hit.Entry;
         string? text = null;
+        bool? truncated = null;
+        int? total = null, textOffset = null, next = null;
         if (includeText && e.Type == EntryType.Data)
         {
-            string s = SafeText(e.Raw);
-            text = s.Length > TextCap ? s[..TextCap] + $"\n...(+{s.Length - TextCap} more chars)" : s;
+            var slice = TextWindow.Slice(SafeText(e.Raw), offset, maxChars);
+            text = slice.Text;
+            truncated = slice.Truncated;
+            total = slice.Total;
+            textOffset = slice.Start;
+            next = slice.Truncated ? slice.Next : null;
         }
         IReadOnlyList<FrameInfo>? frames = e.Type == EntryType.Spritesheet && e.Sheet is { } sheet
             ? sheet.Frames.Select((f, i) => new FrameInfo(i, f.X, f.Y, f.W, f.H, f.PivotX, f.PivotY)).ToList()
             : null;
-        return new EntryDetail(Describe(e), text, frames);
+        return new EntryDetailResult(new EntryDetail(Describe(e), text, frames, truncated, total, textOffset, next), null);
     });
 
-    public Task<FramesResult> GetFramesAsync(string? path) => OnUi(() =>
+    public Task<FramesResult> GetFramesAsync(string? path, string? archive = null) => OnUi(() =>
     {
         // Distinguish the two failure modes so a caller can tell a typo'd path (or a manifest id that
         // shares another effect's sheet) from an entry that simply is not a spritesheet.
-        Entry? e = path is null ? _currentEntry : FindEntry(path)?.Entry;
+        string? lookupError = null;
+        Entry? e = path is null ? _currentEntry : FindEntry(path, archive, out lookupError)?.Entry;
         if (e is null)
         {
-            return new FramesResult(false, path is null
+            return new FramesResult(false, lookupError ?? (path is null
                 ? "no entry on screen - select a spritesheet or pass 'path'."
-                : $"no entry at '{path}'.", null);
+                : $"no entry at '{path}'."), null);
         }
         if (e is not { Type: EntryType.Spritesheet, Sheet: { } sheet })
         {
@@ -78,11 +115,11 @@ public partial class MainWindow : IAutomationHost
 
     // --- navigate --------------------------------------------------------------------
 
-    public Task<ActionResult> OpenArchiveAsync(string path, string? keyPath) => OnUiAsync<ActionResult>(async () =>
+    public Task<OpenResult> OpenArchiveAsync(string path, string? keyPath) => OnUiAsync<OpenResult>(async () =>
     {
         string full;
         try { full = System.IO.Path.GetFullPath(path); }
-        catch (Exception ex) { return new ActionResult(false, $"bad path: {ex.Message}"); }
+        catch (Exception ex) { return new OpenResult(false, $"bad path: {ex.Message}"); }
 
         // With a keyPath only that key is tried, and it joins the instance key store only if it opens
         // the archive. Without one, LoadArchive tries the stored keys. Nothing is added on failure.
@@ -92,7 +129,7 @@ public partial class MainWindow : IAutomationHost
             var (key, err) = ReadKeyFile(keyPath);
             if (key is null)
             {
-                return new ActionResult(false, err!);
+                return new OpenResult(false, err!);
             }
             outcome = await LoadArchiveAsync(full, key, keyPath);
         }
@@ -103,10 +140,30 @@ public partial class MainWindow : IAutomationHost
 
         if (!outcome.Ok)
         {
-            return new ActionResult(false, string.IsNullOrEmpty(outcome.Message) ? "could not open archive." : outcome.Message);
+            return new OpenResult(false, string.IsNullOrEmpty(outcome.Message) ? "could not open archive." : outcome.Message,
+                outcome.PendingSaveFiles is { Count: > 0 } ? outcome.PendingSaveFiles : null);
         }
         var owner = _open.FirstOrDefault(o => string.Equals(o.Path, full, StringComparison.OrdinalIgnoreCase));
-        return new ActionResult(true, $"Opened {System.IO.Path.GetFileName(full)} ({owner?.Archive.Count ?? 0} entries).");
+        return new OpenResult(true, $"Opened {System.IO.Path.GetFileName(full)} ({owner?.Archive.Count ?? 0} entries).");
+    });
+
+    // finish_save: finishes an interrupted save from its kept ".tmp" files, through the same
+    // MainWindow.FinishSaveAsync the open-time offer uses. keyPath (a 32-byte keyfile) is optional;
+    // without it the stored keys are tried.
+    public Task<FinishSaveReport> FinishInterruptedSaveAsync(string path, string? keyPath) => OnUiAsync<FinishSaveReport>(async () =>
+    {
+        byte[]? key = null;
+        if (!string.IsNullOrEmpty(keyPath))
+        {
+            var (bytes, err) = ReadKeyFile(keyPath);
+            if (bytes is null)
+            {
+                return new FinishSaveReport(false, err!, false, "Error", Array.Empty<string>(), Array.Empty<string>(), null);
+            }
+            key = bytes;
+        }
+        var o = await FinishSaveAsync(path, key);
+        return new FinishSaveReport(o.Ok, o.Message, o.Finished, o.Reason, o.Swapped, o.Removed, o.Detail);
     });
 
     // Reads a 32-byte keyfile. (null, error) on a read failure or a wrong length; the bytes are never
@@ -177,16 +234,29 @@ public partial class MainWindow : IAutomationHost
         return new ActionResult(true, msg);
     });
 
-    public Task<ActionResult> CloseArchiveAsync(string path) => OnUiAsync<ActionResult>(async () =>
+    public Task<ActionResult> CloseArchiveAsync(string path, bool force = false) => OnUiAsync<ActionResult>(async () =>
     {
+        if (AmbiguousArchive(path) is { } ambiguous)
+        {
+            return new ActionResult(false, ambiguous);
+        }
         var owner = OwnerFor(path);
         if (owner is null)
         {
             return new ActionResult(false, $"no open archive matches '{path}'.");
         }
-        if (IsDirty(owner))
+        if (ExtractingRefusal(owner) is { } extracting)
         {
-            return new ActionResult(false, "refusing to close: archive has unsaved changes (Observe mode will not discard).");
+            return new ActionResult(false, extracting);
+        }
+        bool full = _integration?.Mode == IntegrationMode.Full;
+        if (IsDirty(owner) && !(force && full))
+        {
+            // Say what to do from where the caller stands: in Observe neither remedy is reachable.
+            string remedy = full
+                ? "save_archive first, or pass force:true to discard them."
+                : "saving and force:true both require Full mode.";
+            return new ActionResult(false, $"refusing to close: {owner.BaseName} has unsaved changes. {remedy}");
         }
         RemoveArchive(owner);
         await CurrentViewTask;
@@ -197,10 +267,18 @@ public partial class MainWindow : IAutomationHost
     // verify what a save actually wrote (Open validates the trailer + per-entry hashes).
     public Task<ActionResult> ReloadArchiveAsync(string? archivePath, bool force) => OnUiAsync<ActionResult>(async () =>
     {
+        if (AmbiguousArchive(archivePath) is { } ambiguous)
+        {
+            return new ActionResult(false, ambiguous);
+        }
         var owner = OwnerFor(archivePath);
         if (owner is null)
         {
             return new ActionResult(false, "no open archive matches that path.");
+        }
+        if (ExtractingRefusal(owner) is { } extracting)
+        {
+            return new ActionResult(false, extracting);
         }
         if (owner.Saving)
         {
@@ -231,6 +309,10 @@ public partial class MainWindow : IAutomationHost
         {
             return new ActionResult(false, "refusing to quit: a save is writing to disk. Retry once it completes (get_state shows per-archive 'saving').");
         }
+        if (_open.FirstOrDefault(o => o.Extracting) is { } extractingArchive)
+        {
+            return new ActionResult(false, $"refusing to quit: {extractingArchive.BaseName} is being extracted; retry when it finishes (force does not override this).");
+        }
         var dirty = _open.Where(IsDirty).Select(o => o.BaseName).ToList();
         if (dirty.Count > 0 && !force)
         {
@@ -259,23 +341,39 @@ public partial class MainWindow : IAutomationHost
             : "Quitting.");
     });
 
-    public Task<ActionResult> SelectEntryAsync(string path) => OnUiAsync<ActionResult>(async () =>
+    public Task<ActionResult> SelectEntryAsync(string path, string? archive = null) => OnUiAsync<ActionResult>(async () =>
     {
-        var node = FindEntryNode(path);
+        var owner = ResolveOwner(path, archive, a => a.Archive.Find(path) is not null, out var lookupError);
+        if (lookupError is not null)
+        {
+            return new ActionResult(false, lookupError);
+        }
+        var node = owner is null ? null : FindEntryNodeRec(owner.Root, path);
         if (node is null)
         {
             return new ActionResult(false, $"no entry found at '{path}'.");
         }
         Explorer.SelectedItem = node; // drives OnEntrySelected -> ShowEntry, exactly like a click
         await CurrentViewTask; // return only once the view is built (decode may be off-thread)
+        if (CurrentEntryReadError is { } readErr)
+        {
+            return new ActionResult(false, $"current entry '{path}' could not be read: {readErr}");
+        }
         return new ActionResult(true, $"Selected {path}.");
     });
+
+    // The "no frame editor" answer for the frame tools: say whether the current entry failed to read
+    // (WB-0025) or there is simply no sheet selected.
+    private ActionResult NoSheetResult() =>
+        _currentEntry is { } cur && CurrentEntryReadError is { } err
+            ? new ActionResult(false, $"current entry '{cur.Path}' could not be read: {err}")
+            : new ActionResult(false, "select a spritesheet entry first.");
 
     public Task<ActionResult> SelectFrameAsync(int index) => OnUi(() =>
     {
         if (_currentFrameEditor is null)
         {
-            return new ActionResult(false, "select a spritesheet entry first.");
+            return NoSheetResult();
         }
         if (_currentEntry?.Sheet is not { } sheet || index < 0 || index >= sheet.Frames.Count)
         {
@@ -292,7 +390,7 @@ public partial class MainWindow : IAutomationHost
     {
         if (_currentCanvas is null || _currentEntry is not { Type: EntryType.Spritesheet, Sheet: { } sheet })
         {
-            return new ActionResult(false, "select a spritesheet entry first.");
+            return NoSheetResult();
         }
         var valid = (indices ?? Array.Empty<int>()).Where(i => i >= 0 && i < sheet.Frames.Count).ToArray();
         _currentCanvas.SetSelection(valid);
@@ -407,6 +505,20 @@ public partial class MainWindow : IAutomationHost
 
     // --- lookup helpers --------------------------------------------------------------
 
+    // An 'archive' spec that matches more than one open archive (two with the same base name) is
+    // refused rather than resolved to the first one; the error lists the full paths.
+    private string? AmbiguousArchive(string? spec) =>
+        string.IsNullOrEmpty(spec) ? null : ArchiveResolver.Find(_open, o => o.Path, o => o.BaseName, spec).Error;
+
+    // Set while an extract_all reads the archive off the UI thread (OpenArchive.Extracting): anything
+    // that would close, reload or change it is refused until the extract ends.
+    private static string? ExtractingRefusal(OpenArchive? owner) =>
+        owner is { Extracting: true } ? $"{owner.BaseName} is being extracted; retry when it finishes" : null;
+
+    // The open archive that holds the entry on screen (frame edits through the editor land there).
+    private OpenArchive? CurrentEntryOwner() =>
+        _currentEntry is { } e ? _open.FirstOrDefault(o => ReferenceEquals(o.Archive.Find(e.Path), e)) : null;
+
     private OpenArchive? OwnerFor(string? archivePath)
     {
         if (string.IsNullOrEmpty(archivePath))
@@ -418,28 +530,33 @@ public partial class MainWindow : IAutomationHost
         }
         // open_archive stores the GetFullPath-normalised path, so the raw string a caller opened
         // with may not match it literally (forward slashes, a relative path, or an 8.3 short name
-        // like C:\Users\SHADOW~1\... which normalises to the long form). Compare the normalised
-        // form too, so the same string that opened an archive can also address and close it.
-        string? full = null;
-        try { full = System.IO.Path.GetFullPath(archivePath); }
-        catch { /* not a usable path - the literal/base-name comparisons below still apply */ }
-        return _open.FirstOrDefault(o =>
-            string.Equals(o.Path, archivePath, StringComparison.OrdinalIgnoreCase) ||
-            string.Equals(o.BaseName, archivePath, StringComparison.OrdinalIgnoreCase) ||
-            (full is not null && string.Equals(o.Path, full, StringComparison.OrdinalIgnoreCase)));
+        // like C:\Users\SHADOW~1\... which normalises to the long form); ArchiveResolver.Matches
+        // compares the normalised form too, so the same string that opened an archive can also
+        // address and close it.
+        return _open.FirstOrDefault(o => ArchiveResolver.Matches(o.Path, o.BaseName, archivePath));
     }
 
-    private (OpenArchive Owner, Entry Entry)? FindEntry(string path)
+    // Which open archive an entry-path tool means (WB-0049): the named 'archive' if given; else the one
+    // archive that has the path. error is set when it is unknown or the path is in several (never a
+    // guess); null owner with no error means no archive has it.
+    private OpenArchive? ResolveOwner(string path, string? archive, Func<OpenArchive, bool> has, out string? error)
     {
-        foreach (var o in _open)
-        {
-            if (o.Archive.Find(path) is { } e)
-            {
-                return (o, e);
-            }
-        }
-        return null;
+        var r = ArchiveResolver.Resolve(_open, o => o.Path, o => o.BaseName, path, archive, has);
+        error = r.Error;
+        return r.Hit;
     }
+
+    private (OpenArchive Owner, Entry Entry)? FindEntry(string path, string? archive, out string? error)
+    {
+        var o = ResolveOwner(path, archive, a => a.Archive.Find(path) is not null, out error);
+        return o is not null && o.Archive.Find(path) is { } e ? (o, e) : null;
+    }
+
+    // An entry OR a folder prefix (rename_entry / delete_entry).
+    private OpenArchive? ResolveEntryOrFolderOwner(string path, string? archive, out string? error) =>
+        ResolveOwner(path, archive,
+            a => a.Archive.Contains(path) || a.Archive.EntriesUnsorted().Any(e => e.Path.StartsWith(path + "/", StringComparison.Ordinal)),
+            out error);
 
     private TreeNode? FindEntryNode(string path)
     {
@@ -486,7 +603,11 @@ public partial class MainWindow : IAutomationHost
     {
         if (_currentFrameEditor is null)
         {
-            return new ActionResult(false, "select a spritesheet entry first.");
+            return NoSheetResult();
+        }
+        if (ExtractingRefusal(CurrentEntryOwner()) is { } extracting)
+        {
+            return new ActionResult(false, extracting);
         }
         int idx = _currentFrameEditor.AddFrameAt(x, y, w, h, pivotX ?? 0, pivotY ?? 0);
         return new ActionResult(true, $"Added frame {idx} ({w}x{h} at {x},{y}).");
@@ -496,7 +617,11 @@ public partial class MainWindow : IAutomationHost
     {
         if (_currentFrameEditor is null)
         {
-            return new ActionResult(false, "select a spritesheet entry first.");
+            return NoSheetResult();
+        }
+        if (ExtractingRefusal(CurrentEntryOwner()) is { } extracting)
+        {
+            return new ActionResult(false, extracting);
         }
         return _currentFrameEditor.UpdateFrameAt(index, x, y, w, h, pivotX, pivotY)
             ? new ActionResult(true, $"Updated frame {index}.")
@@ -506,13 +631,17 @@ public partial class MainWindow : IAutomationHost
     // Single-frame remove / center pivot go through the same entry-addressable cores as the tree and
     // canvas menus (so the tree's frame nodes refresh too), targeting the on-screen sheet.
     public Task<ActionResult> RemoveFrameAsync(int index) =>
-        WithEntry(null, "a spritesheet", (e, o) => DeleteFrameCore(e, o, index));
+        WithEntry(null, null, "a spritesheet", (e, o) => DeleteFrameCore(e, o, index));
 
     public Task<ActionResult> CenterPivotAsync(int? index) => OnUi(() =>
     {
-        if (ResolveEntryAndOwner(null) is not { } hit)
+        if (ResolveEntryAndOwner(null, null, out _) is not { } hit)
         {
             return new ActionResult(false, "no entry on screen - select a spritesheet.");
+        }
+        if (ExtractingRefusal(hit.Owner) is { } extracting)
+        {
+            return new ActionResult(false, extracting);
         }
         int i = index ?? (_currentCanvas?.SelectedIndex ?? -1);
         if (i < 0)
@@ -523,17 +652,21 @@ public partial class MainWindow : IAutomationHost
         return new ActionResult(ok, msg);
     });
 
-    public Task<ActionResult> CenterAllPivotsAsync(string? path) =>
-        WithEntry(path, "a spritesheet", ApplyCenterAllPivots);
+    public Task<ActionResult> CenterAllPivotsAsync(string? path, string? archive = null) =>
+        WithEntry(path, archive, "a spritesheet", ApplyCenterAllPivots);
 
     public Task<FramesResult> DistributePivotsAsync(string? path, string anchor, double fromY, double toY,
-        string horizontal, int? constantX, double? fromX, double? toX, string easing) => OnUi(() =>
+        string horizontal, int? constantX, double? fromX, double? toX, string easing, string? archive = null) => OnUi(() =>
     {
-        if (ResolveEntryAndOwner(path) is not { } hit)
+        if (ResolveEntryAndOwner(path, archive, out var lookupError) is not { } hit)
         {
-            return new FramesResult(false, path is null
+            return new FramesResult(false, lookupError ?? (path is null
                 ? "no entry on screen - select a spritesheet or pass 'path'."
-                : $"no entry at '{path}'.", null);
+                : $"no entry at '{path}'."), null);
+        }
+        if (ExtractingRefusal(hit.Owner) is { } extracting)
+        {
+            return new FramesResult(false, extracting, null);
         }
         var (ok, msg) = DistributePivotsCore(hit.Entry, hit.Owner, anchor, fromY, toY, horizontal, constantX, fromX, toX, easing);
         if (!ok)
@@ -545,11 +678,11 @@ public partial class MainWindow : IAutomationHost
         return new FramesResult(true, null, FrameTable(hit.Entry.Sheet!), msg);
     });
 
-    public Task<ActionResult> AutoRectangleAsync(string? path) =>
-        WithEntry(path, "an image entry", ApplyAutoRectangle);
+    public Task<ActionResult> AutoRectangleAsync(string? path, string? archive = null) =>
+        WithEntry(path, archive, "an image entry", ApplyAutoRectangle);
 
-    public Task<ActionResult> CombineFramesAsync(int[] indices, string? path) =>
-        WithEntry(path, "a spritesheet", (e, o) =>
+    public Task<ActionResult> CombineFramesAsync(int[] indices, string? path, string? archive = null) =>
+        WithEntry(path, archive, "a spritesheet", (e, o) =>
         {
             // No indices given -> combine the on-screen canvas' current multi-selection (Ctrl+click),
             // just like the right-click Combine menu.
@@ -559,11 +692,11 @@ public partial class MainWindow : IAutomationHost
             return CombineFramesByIndices(e, o, use);
         });
 
-    public Task<ActionResult> MoveFrameAsync(int index, int to, string? path) =>
-        WithEntry(path, "a spritesheet", (e, o) => MoveFrameCore(e, o, index, to));
+    public Task<ActionResult> MoveFrameAsync(int index, int to, string? path, string? archive = null) =>
+        WithEntry(path, archive, "a spritesheet", (e, o) => MoveFrameCore(e, o, index, to));
 
-    public Task<ActionResult> ExtractFrameAsync(int index, string destFile, string? format, string? path) =>
-        WithEntry(path, "a spritesheet", (e, _) =>
+    public Task<ActionResult> ExtractFrameAsync(int index, string destFile, string? format, string? path, string? archive = null) =>
+        WithEntry(path, archive, "a spritesheet", (e, _) =>
         {
             // ExtractFrameCore (ui-owned) writes the file without creating folders, so the parent
             // is created here first (WB-0031) - but only after the same frame checks the core makes,
@@ -585,8 +718,8 @@ public partial class MainWindow : IAutomationHost
                 : ExtractFrameCore(e, index, destFile, format);
         });
 
-    public Task<ActionResult> ReplaceFrameAsync(int index, string sourceFile, string? path) =>
-        WithEntry(path, "a spritesheet", (e, o) =>
+    public Task<ActionResult> ReplaceFrameAsync(int index, string sourceFile, string? path, string? archive = null) =>
+        WithEntry(path, archive, "a spritesheet", (e, o) =>
         {
             byte[] bytes;
             try { bytes = System.IO.File.ReadAllBytes(sourceFile); }
@@ -594,8 +727,8 @@ public partial class MainWindow : IAutomationHost
             return ReplaceFrameCore(e, o, index, bytes);
         });
 
-    public Task<ActionResult> ExportFramesJsonAsync(string destFile, string? path) =>
-        WithEntry(path, "a spritesheet", (e, _) =>
+    public Task<ActionResult> ExportFramesJsonAsync(string destFile, string? path, string? archive = null) =>
+        WithEntry(path, archive, "a spritesheet", (e, _) =>
         {
             if (e.Sheet is not { } sheet)
             {
@@ -610,8 +743,8 @@ public partial class MainWindow : IAutomationHost
             return (true, $"Exported {sheet.Frames.Count} frames to {destFile}.");
         });
 
-    public Task<ActionResult> ImportFramesJsonAsync(string? sourceFile, string? inlineJson, string? path) =>
-        WithEntry(path, "an image or spritesheet", (e, o) =>
+    public Task<ActionResult> ImportFramesJsonAsync(string? sourceFile, string? inlineJson, string? path, string? archive = null) =>
+        WithEntry(path, archive, "an image or spritesheet", (e, o) =>
         {
             // Inline frames win when both are supplied; either one alone is enough, so a caller that
             // already has the table in hand skips the temp-file round trip entirely.
@@ -632,11 +765,11 @@ public partial class MainWindow : IAutomationHost
             return ImportFramesJsonCore(e, o, json);
         });
 
-    public Task<ActionResult> DeleteAllFramesAsync(string? path) =>
-        WithEntry(path, "a spritesheet", DeleteAllFramesCore);
+    public Task<ActionResult> DeleteAllFramesAsync(string? path, string? archive = null) =>
+        WithEntry(path, archive, "a spritesheet", DeleteAllFramesCore);
 
-    public Task<ActionResult> ArrangeFramesAsync(bool tight, int? columns, int? spacing, int? margin, int? maxWidth, int? maxHeight, string? path) =>
-        WithEntry(path, "a spritesheet", (entry, owner) =>
+    public Task<ActionResult> ArrangeFramesAsync(bool tight, int? columns, int? spacing, int? margin, int? maxWidth, int? maxHeight, string? path, string? archive = null) =>
+        WithEntry(path, archive, "a spritesheet", (entry, owner) =>
         {
             if (entry is not { Type: EntryType.Spritesheet, Sheet.Frames.Count: > 0 } || !IsExtractableImage(entry, out int w, out int h))
             {
@@ -650,7 +783,12 @@ public partial class MainWindow : IAutomationHost
                 margin ?? 0,
                 maxWidth ?? Math.Clamp(w, 16, 4096),
                 maxHeight ?? 4096);
-            var result = ArrangeDialog.Compute(entry.Raw, w, h, entry.Sheet.Frames, opts);
+            // Guarded read, like the UI path: an entry corrupt on disk is a refusal with a reason (WB-0051).
+            if (!TryReadPayload(entry, out var pixels, out var readError))
+            {
+                return (false, readError);
+            }
+            var result = ArrangeDialog.Compute(pixels, w, h, entry.Sheet.Frames, opts);
             if (result is null)
             {
                 return (false, "arrange produced an empty sheet.");
@@ -658,17 +796,18 @@ public partial class MainWindow : IAutomationHost
             return ApplyArrangeResult(entry, owner, result);
         });
 
-    public Task<ActionResult> UndoAsync() => OnUiAsync<ActionResult>(async () => { var (ok, msg) = DoUndo(); await CurrentViewTask; return new ActionResult(ok, msg); });
+    public Task<ActionResult> UndoAsync() => OnUiAsync<ActionResult>(async () => { if (ExtractingRefusal(CurrentEntryOwner()) is { } extracting) return new ActionResult(false, extracting); var (ok, msg) = DoUndo(); await CurrentViewTask; return new ActionResult(ok, msg); });
 
-    public Task<ActionResult> RedoAsync() => OnUiAsync<ActionResult>(async () => { var (ok, msg) = DoRedo(); await CurrentViewTask; return new ActionResult(ok, msg); });
+    public Task<ActionResult> RedoAsync() => OnUiAsync<ActionResult>(async () => { if (ExtractingRefusal(CurrentEntryOwner()) is { } extracting) return new ActionResult(false, extracting); var (ok, msg) = DoRedo(); await CurrentViewTask; return new ActionResult(ok, msg); });
 
     // Resolves the (owner, entry) an image tool should act on: the entry at 'path' (searched across
     // open archives), or the one currently on screen when path is omitted.
-    private (OpenArchive Owner, Entry Entry)? ResolveEntryAndOwner(string? path)
+    private (OpenArchive Owner, Entry Entry)? ResolveEntryAndOwner(string? path, string? archive, out string? error)
     {
+        error = null;
         if (path is not null)
         {
-            return FindEntry(path);
+            return FindEntry(path, archive, out error);
         }
         // The on-screen entry is only usable if it still belongs to a live archive - otherwise an
         // edit would land on a detached copy that no save will ever write.
@@ -682,24 +821,36 @@ public partial class MainWindow : IAutomationHost
     // Shared shell for the entry-addressable frame tools: resolve the target (the entry at 'path', or
     // the one on screen), emit the standard not-found message, run the core op, and wrap its result.
     // 'noun' names what the tool wants when nothing is on screen.
-    private Task<ActionResult> WithEntry(string? path, string noun, Func<Entry, OpenArchive, (bool Ok, string Msg)> op) => OnUiAsync<ActionResult>(async () =>
+    private Task<ActionResult> WithEntry(string? path, string? archive, string noun, Func<Entry, OpenArchive, (bool Ok, string Msg)> op) => OnUiAsync<ActionResult>(async () =>
     {
-        if (ResolveEntryAndOwner(path) is not { } hit)
+        if (ResolveEntryAndOwner(path, archive, out var lookupError) is not { } hit)
         {
-            return new ActionResult(false, path is null
+            return new ActionResult(false, lookupError ?? (path is null
                 ? $"no entry on screen - select {noun} or pass 'path'."
-                : $"no entry found at '{path}'.");
+                : $"no entry found at '{path}'."));
+        }
+        if (ExtractingRefusal(hit.Owner) is { } extracting)
+        {
+            return new ActionResult(false, extracting);
         }
         var (ok, msg) = op(hit.Entry, hit.Owner);
         await CurrentViewTask; // the op may have rebuilt the viewer via ShowEntry
         return new ActionResult(ok, msg);
     });
 
-    public Task<ActionResult> SetEntryTextAsync(string path, string text) => OnUiAsync<ActionResult>(async () =>
+    public Task<ActionResult> SetEntryTextAsync(string path, string text, string? archive = null) => OnUiAsync<ActionResult>(async () =>
     {
-        if (FindEntry(path) is not { } hit)
+        if (EntryPathRules.CheckExisting(path, "path") is { } blank)
         {
-            return new ActionResult(false, $"no entry found at '{path}'.");
+            return new ActionResult(false, blank);
+        }
+        if (FindEntry(path, archive, out var lookupError) is not { } hit)
+        {
+            return new ActionResult(false, lookupError ?? $"no entry found at '{path}'.");
+        }
+        if (ExtractingRefusal(hit.Owner) is { } extracting)
+        {
+            return new ActionResult(false, extracting);
         }
         if (hit.Entry.Type != EntryType.Data)
         {
@@ -718,10 +869,22 @@ public partial class MainWindow : IAutomationHost
 
     public Task<ActionResult> AddFileAsync(string entryPath, string sourceFilePath, string? archivePath) => OnUiAsync<ActionResult>(async () =>
     {
+        if (EntryPathRules.CheckNewName(entryPath, "entryPath") is { } badName)
+        {
+            return new ActionResult(false, badName);
+        }
+        if (AmbiguousArchive(archivePath) is { } ambiguous)
+        {
+            return new ActionResult(false, ambiguous);
+        }
         var owner = OwnerFor(archivePath);
         if (owner is null)
         {
             return new ActionResult(false, "no archive open to add to.");
+        }
+        if (ExtractingRefusal(owner) is { } extracting)
+        {
+            return new ActionResult(false, extracting);
         }
         byte[] bytes;
         try { bytes = System.IO.File.ReadAllBytes(sourceFilePath); }
@@ -740,11 +903,19 @@ public partial class MainWindow : IAutomationHost
             : $"Added {entry.Path} ({bytes.Length} bytes).");
     });
 
-    public Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath) => OnUiAsync<ActionResult>(async () =>
+    public Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath, string? archive = null) => OnUiAsync<ActionResult>(async () =>
     {
-        if (FindEntry(path) is not { } hit)
+        if (EntryPathRules.CheckExisting(path, "path") is { } blank)
         {
-            return new ActionResult(false, $"no entry found at '{path}'.");
+            return new ActionResult(false, blank);
+        }
+        if (FindEntry(path, archive, out var lookupError) is not { } hit)
+        {
+            return new ActionResult(false, lookupError ?? $"no entry found at '{path}'.");
+        }
+        if (ExtractingRefusal(hit.Owner) is { } extracting)
+        {
+            return new ActionResult(false, extracting);
         }
         var entry = hit.Entry;
         byte[] bytes;
@@ -756,17 +927,14 @@ public partial class MainWindow : IAutomationHost
             {
                 var (rgba, w, h) = BitmapUtil.DecodeRgba(bytes);
                 entry.Raw = rgba;
+                // The logical size follows the new atlas size, as in the UI path (WB-0026 / WB-0051).
                 if (entry.Type == EntryType.Spritesheet)
                 {
-                    entry.Sheet ??= new SpritesheetMeta();
-                    entry.Sheet.SheetW = (ushort)w;
-                    entry.Sheet.SheetH = (ushort)h;
+                    LogicalSize.Resize(entry.Sheet ??= new SpritesheetMeta(), w, h);
                 }
                 else
                 {
-                    entry.Image ??= new ImageMeta();
-                    entry.Image.Width = (ushort)w;
-                    entry.Image.Height = (ushort)h;
+                    LogicalSize.Resize(entry.Image ??= new ImageMeta(), w, h);
                 }
             }
             else
@@ -785,10 +953,21 @@ public partial class MainWindow : IAutomationHost
         return new ActionResult(true, $"Replaced {path} ({entry.Raw.Length} bytes).");
     });
 
-    public Task<ActionResult> RenameEntryAsync(string oldPath, string newPath) => OnUiAsync<ActionResult>(async () =>
+    public Task<ActionResult> RenameEntryAsync(string oldPath, string newPath, string? archive = null) => OnUiAsync<ActionResult>(async () =>
     {
-        var owner = _open.FirstOrDefault(o => o.Archive.Contains(oldPath))
-                    ?? _open.FirstOrDefault(o => o.Archive.EntriesUnsorted().Any(e => e.Path.StartsWith(oldPath + "/", StringComparison.Ordinal)));
+        if ((EntryPathRules.CheckExisting(oldPath, "oldPath") ?? EntryPathRules.CheckNewName(newPath, "newPath")) is { } badName)
+        {
+            return new ActionResult(false, badName);
+        }
+        var owner = ResolveEntryOrFolderOwner(oldPath, archive, out var lookupError);
+        if (lookupError is not null)
+        {
+            return new ActionResult(false, lookupError);
+        }
+        if (ExtractingRefusal(owner) is { } extracting)
+        {
+            return new ActionResult(false, extracting);
+        }
         if (owner is null)
         {
             return new ActionResult(false, $"nothing to rename at '{oldPath}'.");
@@ -803,9 +982,22 @@ public partial class MainWindow : IAutomationHost
         catch (Exception ex) { return new ActionResult(false, $"rename failed: {ex.Message}"); }
     });
 
-    public Task<ActionResult> DeleteEntryAsync(string path) => OnUiAsync<ActionResult>(async () =>
+    public Task<ActionResult> DeleteEntryAsync(string path, string? archive = null) => OnUiAsync<ActionResult>(async () =>
     {
-        var entryOwner = _open.FirstOrDefault(o => o.Archive.Contains(path));
+        if (EntryPathRules.CheckExisting(path, "path") is { } blank)
+        {
+            return new ActionResult(false, blank);
+        }
+        var target = ResolveEntryOrFolderOwner(path, archive, out var lookupError);
+        if (lookupError is not null)
+        {
+            return new ActionResult(false, lookupError);
+        }
+        if (ExtractingRefusal(target) is { } extracting)
+        {
+            return new ActionResult(false, extracting);
+        }
+        var entryOwner = target is not null && target.Archive.Contains(path) ? target : null;
         if (entryOwner is not null)
         {
             entryOwner.Archive.Remove(path);
@@ -815,7 +1007,7 @@ public partial class MainWindow : IAutomationHost
             await CurrentViewTask;
             return new ActionResult(true, $"Deleted {path}.");
         }
-        var folderOwner = _open.FirstOrDefault(o => o.Archive.EntriesUnsorted().Any(e => e.Path.StartsWith(path + "/", StringComparison.Ordinal)));
+        var folderOwner = target;
         if (folderOwner is not null)
         {
             int n = folderOwner.Archive.RemoveWhere(path);
@@ -830,10 +1022,18 @@ public partial class MainWindow : IAutomationHost
 
     public Task<SaveReport> SaveAsync(string? archivePath, bool recompress) => OnUiAsync<SaveReport>(async () =>
     {
+        if (AmbiguousArchive(archivePath) is { } ambiguous)
+        {
+            return new SaveReport(false, ambiguous, null);
+        }
         var owner = OwnerFor(archivePath);
         if (owner is null)
         {
             return new SaveReport(false, "no archive open to save.", null);
+        }
+        if (owner.Extracting)
+        {
+            return new SaveReport(false, $"refusing to save: an extract_all of {owner.BaseName} is still running.", null);
         }
         // interactive:false - a save driven over MCP never opens a window; a refusal comes back as
         // data on the owner (LastSaveFailure) instead.
@@ -859,11 +1059,11 @@ public partial class MainWindow : IAutomationHost
             owner.LastSaveRecompressed);
     });
 
-    public Task<ActionResult> ExtractEntryAsync(string path, string destFile, string? format) => OnUi(() =>
+    public Task<ActionResult> ExtractEntryAsync(string path, string destFile, string? format, string? archive = null) => OnUi(() =>
     {
-        if (FindEntry(path) is not { } hit)
+        if (FindEntry(path, archive, out var lookupError) is not { } hit)
         {
-            return new ActionResult(false, $"no entry found at '{path}'.");
+            return new ActionResult(false, lookupError ?? $"no entry found at '{path}'.");
         }
         var entry = hit.Entry;
         if (DestPath.PrepareFile(destFile, "destFile") is { } badDest)
@@ -887,44 +1087,84 @@ public partial class MainWindow : IAutomationHost
         catch (Exception ex) { return new ActionResult(false, $"extract failed: {ex.Message}"); }
     });
 
-    public Task<ActionResult> ExtractAllAsync(string? archivePath, string destDir) => OnUi(() =>
+    // OpenArchive.Extracting is set for the whole run (and cleared in a finally, on the UI thread): every
+    // save of that archive is refused meanwhile (the UI's too), and a second extract of it. The decode +
+    // write work runs off the UI thread against a snapshot of the entry list, and Raw reads are only safe
+    // alongside other reads (hba-lib HBA-0056).
+
+    // The UI thread only gathers the entry list and the settings; decoding, encoding and the file writes
+    // run on the pool (ArchiveExtractor), so the app stays responsive. The reply is still synchronous.
+    public Task<ActionResult> ExtractAllAsync(string? archivePath, string destDir) => OnUiAsync<ActionResult>(async () =>
     {
+        if (AmbiguousArchive(archivePath) is { } ambiguous)
+        {
+            return new ActionResult(false, ambiguous);
+        }
         var owner = OwnerFor(archivePath);
         if (owner is null)
         {
             return new ActionResult(false, "no archive open to extract.");
+        }
+        if (owner.Saving)
+        {
+            return new ActionResult(false, $"refusing to extract: a save of {owner.BaseName} is writing to disk.");
+        }
+        if (owner.Extracting)
+        {
+            return new ActionResult(false, $"an extract_all of {owner.BaseName} is already running.");
         }
         if (DestPath.PrepareDir(destDir, "destDir") is { } badDest)
         {
             return new ActionResult(false, badDest);
         }
         string imgFmt = BitmapUtil.NormalizeImageFormat(_settings.ExtractImageFormat);
-        int count = 0, images = 0;
+        var snapshot = owner.Archive.Entries().ToList();
+        owner.Extracting = true;
+        ArchiveExtractor.Result r;
         try
         {
-            foreach (var e in owner.Archive.Entries())
-            {
-                byte[] bytes;
-                string rel = e.Path;
-                if (IsExtractableImage(e, out int w, out int h))
-                {
-                    rel += "." + imgFmt;
-                    bytes = BitmapUtil.EncodeRgba(e.Raw, w, h, imgFmt);
-                    images++;
-                }
-                else
-                {
-                    bytes = e.Raw;
-                }
-                string dest = System.IO.Path.Combine(destDir, rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
-                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest)!);
-                System.IO.File.WriteAllBytes(dest, bytes);
-                e.Unload();
-                count++;
-            }
+            r = await Task.Run(() => ArchiveExtractor.Run(
+                snapshot, destDir, imgFmt,
+                e => IsExtractableImage(e, out int w, out int h) ? (w, h) : null,
+                BitmapUtil.EncodeRgba,
+                Math.Min(Environment.ProcessorCount, 8)));
         }
-        catch (Exception ex) { return new ActionResult(false, $"extract failed after {count} entries: {ex.Message}"); }
-        return new ActionResult(true, $"Extracted {count} entries ({images} images as {imgFmt.ToUpperInvariant()}) to {destDir}.");
+        catch (Exception ex)
+        {
+            return new ActionResult(false, $"extract failed: {ex.Message}");
+        }
+        finally
+        {
+            owner.Extracting = false;
+        }
+        return r.Error is not null
+            ? new ActionResult(false, $"extract failed after {r.Count} entries: {r.Error}")
+            : new ActionResult(true, $"Extracted {r.Count} entries ({r.Images} images as {imgFmt.ToUpperInvariant()}) to {destDir}.");
+    });
+
+    // set_split: the archive's pending split policy, through the same ApplySplitPolicy the Tools >
+    // Archive splitting dialog uses. partSizeMB 0 = a single file; otherwise capped parts of that size.
+    public Task<ActionResult> SetSplitAsync(string archive, int partSizeMB) => OnUi(() =>
+    {
+        if (partSizeMB < 0)
+        {
+            return new ActionResult(false, $"partSizeMB must be 0 (single file) or at least 1 (got {partSizeMB}).");
+        }
+        if (AmbiguousArchive(archive) is { } ambiguous)
+        {
+            return new ActionResult(false, ambiguous);
+        }
+        var owner = OwnerFor(archive);
+        if (owner is null)
+        {
+            return new ActionResult(false, $"no open archive matches '{archive}'.");
+        }
+        if (ExtractingRefusal(owner) is { } extracting)
+        {
+            return new ActionResult(false, extracting);
+        }
+        var r = ApplySplitPolicy(owner, partSizeMB == 0 ? new SplitConfig(false, owner.Split.PartSizeMB) : new SplitConfig(true, partSizeMB));
+        return r;
     });
 
     public Task<ActionResult> SetSettingAsync(string key, string value) => OnUi(() =>

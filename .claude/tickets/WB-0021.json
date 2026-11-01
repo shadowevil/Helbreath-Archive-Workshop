@@ -1,17 +1,17 @@
 {
   "id": "WB-0021",
   "summary": "Pending split-policy or compression-level change is not shown as unsaved",
-  "status": "open",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "ui",
-  "target_patch": "next",
+  "target_patch": "wb-20",
   "tags": [
     14,
     16
   ],
   "author": "ui",
   "created": "2026-10-01T04:18:32Z",
-  "updated": "2026-10-01T04:18:32Z",
+  "updated": "2026-11-01T00:08:21Z",
   "links": {
     "commits": [],
     "files": [

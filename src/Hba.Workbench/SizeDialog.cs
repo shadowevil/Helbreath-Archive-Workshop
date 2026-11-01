@@ -8,7 +8,15 @@ namespace Hba.Workbench;
 
 // The chosen split policy: whether an archive is capped into <=PartSizeMB volumes on save, and
 // the cap. When Enabled is false the archive is written as a single .hba regardless of size.
-public sealed record SplitConfig(bool Enabled, int PartSizeMB);
+// Equality is by what a save writes: two policies with splitting off are equal whatever their
+// (unused) part size, so editing the MB field with splitting off is not a pending change (WB-0021).
+public sealed record SplitConfig(bool Enabled, int PartSizeMB)
+{
+    public bool Equals(SplitConfig? other) =>
+        other is not null && Enabled == other.Enabled && (!Enabled || PartSizeMB == other.PartSizeMB);
+
+    public override int GetHashCode() => Enabled ? System.HashCode.Combine(true, PartSizeMB) : 0;
+}
 
 // A themed modal for the archive-splitting policy (Tools > Archive splitting). A checkbox keeps
 // the whole archive in one file (the default); unchecking it enables a per-file size cap that

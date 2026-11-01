@@ -1,0 +1,24 @@
+{
+  "id": "WB-0045",
+  "summary": "save_archive on an archive over 2 GB returns ok:true without the disk proof (File too long, 2 GB read limit)",
+  "status": "in_progress",
+  "severity": "medium",
+  "owner_area": "automation",
+  "target_patch": "wb-20",
+  "tags": [
+    11,
+    2
+  ],
+  "author": "test",
+  "created": "2026-11-01T00:06:35Z",
+  "updated": "2026-11-01T00:07:58Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "WB-0044",
+      "WB-0019"
+    ]
+  },
+  "body": "Found by WB-0044 (Debug build of master 741166f, port 4010).\n\n**Measured.** A 50,000-entry archive with 64 KB entries (3,250,062,448 bytes, single file) was opened, one entry edited, then `save_archive` called. The save wrote the file (reload_archive afterwards succeeded and read it back), but the reply was:\n\n`{'ok': True, 'message': 'saved, but the disk proof could not be read back: The file is too long. This operation is currently limited to supporting files less than 2 gigabytes in size.', 'level': 9, 'recompressed': False}`\n\nSo `ok:true` is returned with no `entries` and no `files` (path, bytes, sha256), which is the proof the guide says to assert on. The 2 GB limit is the .NET whole-file read (`File.ReadAllBytes`-style) used for the sha256 re-read; the same archives ≤ 500k small entries (77 MB) return the full proof. Real game data (minimaps spans to .hbap1-4) will pass 2 GB at some point.\n\n**Done when:** `save_archive` of an archive over 2 GB returns `entries` and per-file `bytes` + `sha256` (hash streamed from disk, not read whole), re-tested with the 3.25 GB fixture (generator: `.claude/scratch/test/WB-0044/gen`, args `out 50 50 20 65536`); and the same file still gets a correct proof for a spanned (`.hbap`) save.\n"
+}

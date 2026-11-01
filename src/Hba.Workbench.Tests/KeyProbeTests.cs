@@ -4,8 +4,9 @@ using Xunit;
 
 namespace Hba.Workbench.Tests;
 
-// The interim wrong-key check: every probed entry failing authentication is a wrong key; a single
-// failure among readable entries is a damaged entry, not a wrong key.
+// The key checks over Archive.PeekHeader / VerifyKey: every probed entry failing authentication is a
+// wrong key; a single failure among readable entries, or a probe that cannot be read at all, is a
+// damaged entry, not a wrong key.
 public sealed class KeyProbeTests : IDisposable
 {
     private readonly string _root = Path.Combine(AppContext.BaseDirectory, "scratch", Guid.NewGuid().ToString("N"));
@@ -49,16 +50,36 @@ public sealed class KeyProbeTests : IDisposable
         return file;
     }
 
-    [Theory]
-    [InlineData(3, 3, 3)] // every probe failed: a wrong key
-    [InlineData(2, 2, 2)] // fewer entries than MaxProbes, all failed: still a wrong key
-    [InlineData(3, 1, 0)] // one failed among readable ones: a damaged entry
-    [InlineData(3, 2, 0)]
-    [InlineData(3, 0, 0)] // all read: the right key
-    [InlineData(0, 0, 0)] // nothing to probe
-    public void Classify_calls_a_wrong_key_only_when_every_probe_failed(int probed, int failed, int expected)
+    [Fact]
+    public void Probe_with_the_right_key_and_one_damaged_entry_is_not_a_wrong_key()
     {
-        Assert.Equal(expected, KeyProbe.Classify(probed, failed));
+        // One byte of the first stored blob (the data region starts right after the header) is
+        // flipped on disk: that entry fails authentication, the others authenticate, so the key is
+        // right and the damaged entry reports itself when it is read.
+        string file = Make("damaged.hba", 5, encrypted: true);
+        using (var fs = new FileStream(file, FileMode.Open, FileAccess.ReadWrite))
+        {
+            fs.Position = Format.HeaderSize + 4;
+            int b = fs.ReadByte();
+            fs.Position = Format.HeaderSize + 4;
+            fs.WriteByte((byte)(b ^ 0xFF));
+        }
+
+        using var a = Archive.Open(file, Key);
+        Assert.Equal(0, KeyProbe.Probe(a));
+        int unreadable = a.EntriesUnsorted().Count(e => Record.Exception(() => e.Raw) is InvalidDataException);
+        Assert.Equal(1, unreadable);
+    }
+
+    [Fact]
+    public void Probe_count_is_the_encrypted_entries_capped_at_MaxProbes()
+    {
+        using var five = Archive.Open(Make("five.hba", 5, encrypted: true), Key);
+        using var two = Archive.Open(Make("two.hba", 2, encrypted: true), Key);
+        using var plain = Archive.Open(Make("plain.hba", 2, encrypted: false));
+        Assert.Equal(KeyProbe.MaxProbes, KeyProbe.ProbeCount(five));
+        Assert.Equal(2, KeyProbe.ProbeCount(two));
+        Assert.Equal(0, KeyProbe.ProbeCount(plain));
     }
 
     [Fact]
@@ -105,7 +126,6 @@ public sealed class KeyProbeTests : IDisposable
         // The reads Probe made did fail, and not with an authentication failure.
         var ex = Assert.IsType<InvalidDataException>(Record.Exception(() => a.EntriesUnsorted().First().Raw));
         Assert.Contains("ended at", ex.Message);
-        Assert.False(KeyProbe.IsAuthFailure(ex));
     }
 
     [Fact]
@@ -137,27 +157,12 @@ public sealed class KeyProbeTests : IDisposable
     }
 
     [Fact]
-    public void Auth_failure_is_recognised_from_a_real_wrong_key_read()
+    public void An_entry_read_under_a_wrong_key_is_an_entry_error_not_a_WrongKeyException()
     {
+        // Only Open (dictionary) and VerifyKey throw WrongKeyException; an entry read still throws
+        // InvalidDataException, which the viewer reports as that entry's read failure.
         string file = Make("read.hba", 1, encrypted: true);
         using var a = Archive.Open(file, WrongKey());
-        var ex = Record.Exception(() => a.EntriesUnsorted().Single().Raw);
-        Assert.NotNull(ex);
-        Assert.True(KeyProbe.IsAuthFailure(ex!));
-    }
-
-    [Fact]
-    public void Auth_failure_is_found_through_wrapping_exceptions()
-    {
-        var inner = new InvalidDataException("e0.txt: decrypt/authentication failed");
-        Assert.True(KeyProbe.IsAuthFailure(inner));
-        Assert.True(KeyProbe.IsAuthFailure(new IOException("read failed", new Exception("outer", inner))));
-    }
-
-    [Fact]
-    public void Other_failures_are_not_auth_failures()
-    {
-        Assert.False(KeyProbe.IsAuthFailure(new InvalidDataException("hash mismatch")));
-        Assert.False(KeyProbe.IsAuthFailure(new IOException("decrypt/authentication failed"))); // not InvalidDataException
+        Assert.IsType<InvalidDataException>(Record.Exception(() => a.EntriesUnsorted().Single().Raw));
     }
 }

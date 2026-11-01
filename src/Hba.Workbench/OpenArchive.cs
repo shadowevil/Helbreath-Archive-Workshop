@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using Hba.Core;
 
 namespace Hba.Workbench;
@@ -12,7 +13,9 @@ public sealed record SaveFailure(string Message, System.Collections.Generic.IRea
 
 // How one MainWindow.LoadArchiveAsync call ended. Message is the text it left in the status bar
 // (the workspace summary on success, the reason on failure), captured as that open finished.
-internal sealed record LoadOutcome(bool Ok, string Message);
+// PendingSaveFiles: when the open itself failed and ".tmp" files of an interrupted save stand next
+// to the set (Archive.FindSaveTempFiles), their full paths; null otherwise (WB-0015).
+internal sealed record LoadOutcome(bool Ok, string Message, IReadOnlyList<string>? PendingSaveFiles = null);
 
 // Tracks one archive open in the workspace: its on-disk path, the loaded Archive, the key it
 // was opened with (needed to save encrypted archives), and its root tree node. Every TreeNode
@@ -27,12 +30,44 @@ public sealed class OpenArchive
     public string BaseName = "";
     public byte[] CleanHash = System.Array.Empty<byte>(); // logical fingerprint at last open/save
     public bool Saving; // a save of this archive is writing to disk right now (blocks re-entry)
+    // Automation's extract_all is reading it right now: saves and edits are refused (auto-save waits).
+    // Set and cleared on the UI thread; ExtractingChanged lets an open editor go read-only and back.
+    public bool Extracting
+    {
+        get => _extracting;
+        set
+        {
+            if (_extracting != value)
+            {
+                _extracting = value;
+                ExtractingChanged?.Invoke();
+            }
+        }
+    }
+
+    private bool _extracting;
+
+    public event System.Action? ExtractingChanged;
     public int EditStamp; // bumped by every MarkDirty: a reload that started earlier sees it moved
     public int SaveStamp; // bumped as every save starts: a reload that started earlier sees it moved
 
     // Split policy for this archive: whether saves cap it into <=PartSizeMB volumes. Seeded from
     // the file on open (a spanned .hba reports its own cap) and editable via Tools > Archive splitting.
     public SplitConfig Split = new SplitConfig(false, 99);
+
+    // The split policy the files on disk were last written (or opened) under. A Split that differs
+    // from it is a pending change the next save applies, so it counts as unsaved (WB-0021).
+    public SplitConfig SavedSplit = new SplitConfig(false, 99);
+
+    // True when the split policy was changed since the last open / save (records compare by value,
+    // so changing it back clears it).
+    public bool LayoutPending => Split != SavedSplit;
+
+    // The dirty rule, given the archive's current logical fingerprint: unsaved when the content differs
+    // from the last open / save, or the split policy is pending. The Compression level is a global
+    // setting and never makes an archive dirty.
+    public bool IsDirtyGiven(System.ReadOnlySpan<byte> stateHash) =>
+        LayoutPending || !stateHash.SequenceEqual(CleanHash);
 
     // The compression level this archive is ASSUMED to be stored at: the Compression setting when it
     // was opened / reloaded, then the level of every successful save. A save at another level

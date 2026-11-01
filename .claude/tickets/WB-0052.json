@@ -1,0 +1,26 @@
+{
+  "id": "WB-0052",
+  "summary": "Hba.Core save allocates about 1.2 KB of transient garbage per entry when copying unchanged entries",
+  "status": "blocked",
+  "severity": "low",
+  "owner_area": "ui",
+  "target_patch": "wb-20",
+  "tags": [
+    17,
+    12,
+    14
+  ],
+  "author": "ui",
+  "created": "2026-11-01T00:20:15Z",
+  "updated": "2026-11-01T00:21:43Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench.Tests/MemoryProfileTests.cs"
+    ],
+    "tickets": [
+      "WB-0048"
+    ]
+  },
+  "body": "Found by `ui` on 2026-10-31 while investigating WB-0048 (hba-lib junction at master, after HBA-0062). Measured window-free in Release with `src/Hba.Workbench.Tests/MemoryProfileTests.cs` (`HBA_WB48=25000,250000,500000`), on generated archives of small entries (40-byte text/json payloads, an 8x8 image every 100th), one entry edited, `SaveSplit(path, long.MaxValue, default, 3)`.\n\n| entries | save time | allocated by the save | retained after | working set rise during the save |\n| --- | --- | --- | --- | --- |\n| 25,000 | 147 ms | 1,288 B/entry (32 MB) | 0 | +14 MB |\n| 250,000 | 1,227 ms | 1,206 B/entry (301 MB) | 0 | +133 MB |\n| 500,000 | 2,541 ms | 1,211 B/entry (606 MB) | 0 | +369 MB |\n\nThe save is linear in time and leaks nothing. But for an archive whose stored size is about 150 bytes per entry, it allocates about 1.2 KB of transient garbage per entry (for 499,999 unchanged entries that are only copied), which the GC keeps committed afterwards, so the Workbench's working set stays high after a save.\n\n**Ask (hba-lib):** say where the per-entry transient allocations in the copy path come from (per-entry buffers, blob copies, index/trailer builders, lists that grow by doubling), and whether the copy of unchanged blobs can stream through a fixed buffer. Low priority: the Workbench's target is about 25,000 entries in total (about 32 MB per save there).\n\n**Handed upstream, 2026-10-31:** hba-lib filed it as HBA-0064 (C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\hba-lib\\.claude\\tickets\\HBA-0064.json). Blocked here until it lands.\n"
+}
