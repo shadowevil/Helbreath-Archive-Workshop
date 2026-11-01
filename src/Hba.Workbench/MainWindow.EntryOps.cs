@@ -226,6 +226,12 @@ public partial class MainWindow
         {
             owner.Archive.Move(old, newPath);
         }
+        catch (System.ArgumentException ex)
+        {
+            // Hba.Core's strict entry-path rules (spec sect. 6); Move checks every target before it renames any.
+            StatusText.Text = $"Rename refused: {ex.Message}";
+            return;
+        }
         catch (System.Exception ex)
         {
             StatusText.Text = $"Rename failed: {ex.Message}";
@@ -348,6 +354,14 @@ public partial class MainWindow
             return;
         }
         entry.Path = NamePathFor(target, entry.Type);
+        // The path the archive will store (an image loses its extension) must pass too, before anything is removed.
+        if (EntryPathRules.CheckNewName(entry.Path, "Entry path") is { } badStored)
+        {
+            StatusText.Text = entry.Path != target
+                ? $"Add file refused: stored as \"{entry.Path}\" (image extension dropped): {badStored}"
+                : $"Add file refused: {badStored}";
+            return;
+        }
         if (ExtractBusy(owner) is not null)
         {
             return;
@@ -356,7 +370,16 @@ public partial class MainWindow
         {
             owner.Archive.Remove(entry.Path);
         }
-        owner.Archive.Add(entry);
+        try
+        {
+            owner.Archive.Add(entry);
+        }
+        catch (System.ArgumentException ex)
+        {
+            // Last line of defence: Hba.Core refused the path (spec sect. 6) despite the check above.
+            StatusText.Text = $"Add file refused: {ex.Message}";
+            return;
+        }
         AfterStructuralEdit(owner);
         StatusText.Text = entry.Type == EntryType.Image
             ? $"Added {entry.Path} (image {entry.Image!.Width}x{entry.Image.Height})"

@@ -14,6 +14,6 @@
 **Changed**
 - Changing how an archive is split counts as an unsaved change; changing the compression level says it applies at the next save.
 - Extracting a whole archive no longer freezes the window, and the archive is protected from changes while it runs.
-- Rename, Add File and New Folder refuse invalid names instead of trimming or ignoring them.
+- Rename, Add File and New Folder refuse invalid names instead of trimming or ignoring them, including names Windows reserves (such as CON or aux.txt) and names ending in a dot; Add File checks the name as it will be stored, so replacing an entry never loses it.
 
 Summary: Every open ticket was worked through: edits, undo and saves are safer, interrupted saves can be finished, and large archives and many open archives perform well. (2026-10-31)

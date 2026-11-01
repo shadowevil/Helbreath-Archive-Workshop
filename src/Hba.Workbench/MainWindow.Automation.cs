@@ -891,11 +891,26 @@ public partial class MainWindow : IAutomationHost
         catch (Exception ex) { return new ActionResult(false, $"could not read source file: {ex.Message}"); }
         var entry = MakeEntry(sourceFilePath, bytes);
         entry.Path = NamePathFor(entryPath, entry.Type); // images stored extension-less
+        // The rules apply to the name that will be stored (an image loses its extension), before anything is removed.
+        if (EntryPathRules.CheckNewName(entry.Path, "entryPath") is { } badStored)
+        {
+            return new ActionResult(false, entry.Path == entryPath
+                ? badStored
+                : $"'entryPath' '{entryPath}' is stored as '{entry.Path}', which is refused: {badStored}");
+        }
         if (owner.Archive.Contains(entry.Path))
         {
             owner.Archive.Remove(entry.Path);
         }
-        owner.Archive.Add(entry);
+        try
+        {
+            owner.Archive.Add(entry);
+        }
+        catch (ArgumentException ex)
+        {
+            // Last line of defence: Hba.Core refused a path our rules passed.
+            return new ActionResult(false, ex.Message);
+        }
         AfterStructuralEdit(owner);
         await CurrentViewTask;
         return new ActionResult(true, entry.Type == EntryType.Image
@@ -972,14 +987,16 @@ public partial class MainWindow : IAutomationHost
         {
             return new ActionResult(false, $"nothing to rename at '{oldPath}'.");
         }
+        int n;
         try
         {
-            int n = owner.Archive.Move(oldPath, newPath);
-            AfterStructuralEdit(owner);
-            await CurrentViewTask; // a tree refresh can re-select an entry
-            return new ActionResult(true, $"Renamed {n} entr{(n == 1 ? "y" : "ies")} ({oldPath} -> {newPath}).");
+            n = owner.Archive.Move(oldPath, newPath);
         }
+        catch (ArgumentException ex) { return new ActionResult(false, ex.Message); } // Hba.Core refused a path; Move changes nothing then
         catch (Exception ex) { return new ActionResult(false, $"rename failed: {ex.Message}"); }
+        AfterStructuralEdit(owner);
+        await CurrentViewTask; // a tree refresh can re-select an entry
+        return new ActionResult(true, $"Renamed {n} entr{(n == 1 ? "y" : "ies")} ({oldPath} -> {newPath}).");
     });
 
     public Task<ActionResult> DeleteEntryAsync(string path, string? archive = null) => OnUiAsync<ActionResult>(async () =>

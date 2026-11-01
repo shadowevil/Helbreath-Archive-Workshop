@@ -10,6 +10,7 @@
 - A save no longer rebuilds the explorer tree, the dirty fingerprint streams with no per-entry garbage (byte-identical digest), and the tree finds folders by path (WB-0048).
 - Arrange refuses to apply if the sheet's pixels or frames changed, or its archive closed, while the dialog was open; a canvas drag stops once an extract starts.
 - Changing the part size with splitting off no longer marks an archive unsaved; finishing a save refuses while a save is writing, and a wrong picked keyfile no longer re-prompts forever.
+- Add File checks the path the archive will store (after an image's extension is dropped) before anything is removed, so `foo..png` is refused up front and an existing entry is never lost; Rename and Add File show Hba.Core's `invalid entry path` refusal text (WB-0056).
 
 **Added**
 - `MainWindow.CurrentEntryReadError` (WB-0025), `ApplySplitPolicy(OpenArchive, SplitConfig)`, and `OpenArchive.Extracting` with `ExtractingChanged`: saves, edits, undo/redo, close, Close All and re-open of an archive being extracted are refused, and its text entry is read-only until the extract ends.
@@ -29,6 +30,8 @@
 - Frame tools and `select_entry` on an unreadable entry say `current entry '<path>' could not be read: <reason>` (WB-0025).
 - `replace_entry` scales logical size and `arrange_frames` refuses an unreadable sheet (WB-0051).
 - Tool arguments are parsed in one place (`ToolArgs`) and refuse wrong types or ranges naming the argument; `rename_entry` / `add_file` refuse blank or invalid new names (`EntryPathRules`) (WB-0053, WB-0054).
+- `EntryPathRules.CheckNewName` matches Hba.Core's entry-path rules (HBA-0065): it also refuses a segment ending in `.`, Windows device names (CON, PRN, AUX, NUL, COM1-9, LPT1-9, with or without an extension) and unpaired surrogates; control characters are exactly U+0000-U+001F and U+007F; leading/trailing whitespace stays a deliberate extra refusal. A two-way parity test runs it against Hba.Core (WB-0056).
+- `add_file` checks the stored name and names it when it differs; `add_file` and `rename_entry` return `ok:false` with Hba.Core's message if it still refuses; `rename_entry` reports `ok:false` only for a failed move (WB-0056).
 
 **Added**
 - `archive?` on every entry-path tool; a path held by several open archives, or an archive name matching several, is refused naming them (WB-0049).
@@ -45,7 +48,8 @@
 
 **Added**
 - Performance pass (WB-0044): no failure up to 500,000 entries in one archive or 100,000 across 100 open archives; the ~25,000-entry goal across all open archives is met; findings filed as WB-0045 to WB-0049.
-- Verification over MCP of every ticket in this set; 209 unit tests in `src/Hba.Workbench.Tests`.
+- Verification over MCP of every ticket in this set; 244 unit tests in `src/Hba.Workbench.Tests`.
+- WB-0056 open scan: 69 `.hba` files under Helbreath-SDL; the 38 openable without a key all open under the new path rules, 31 encrypted ones unverified (no key).
 
 ### Project
 
