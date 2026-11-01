@@ -1,7 +1,7 @@
 {
   "id": "WB-0024",
   "summary": "Stale viewer error text and get_state.currentEntry after the current entry is deleted or the archive reloaded",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "ui",
   "target_patch": "wb-20",
@@ -12,10 +12,11 @@
   ],
   "author": "test",
   "created": "2026-10-01T04:30:30Z",
-  "updated": "2026-11-01T00:58:20Z",
+  "updated": "2026-11-01T04:27:22Z",
   "links": {
     "commits": [
-      "95844e2"
+      "95844e2",
+      "a0400ac"
     ],
     "files": [],
     "tickets": [

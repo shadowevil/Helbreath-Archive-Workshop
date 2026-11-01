@@ -1,7 +1,7 @@
 {
   "id": "WB-0026",
   "summary": "arrange_frames and replace_entry change a sheet's atlas size but leave its stored logical width/height stale",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "ui",
   "target_patch": "wb-20",
@@ -13,10 +13,11 @@
   ],
   "author": "pm",
   "created": "2026-10-05T22:06:46Z",
-  "updated": "2026-11-01T00:58:20Z",
+  "updated": "2026-11-01T04:27:23Z",
   "links": {
     "commits": [
-      "95844e2"
+      "95844e2",
+      "a0400ac"
     ],
     "files": [
       "src/Hba.Workbench/MainWindow.axaml.cs"

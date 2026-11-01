@@ -1,7 +1,7 @@
 {
   "id": "WB-0048",
   "summary": "Single archive at 250k-500k entries: about 6.5 KB working set per entry after save, save 3.4x slower for 2x entries, list_entries unpaged (85 MB)",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "ui",
   "target_patch": "wb-20",
@@ -11,10 +11,11 @@
   ],
   "author": "test",
   "created": "2026-11-01T00:06:37Z",
-  "updated": "2026-11-01T00:58:22Z",
+  "updated": "2026-11-01T04:27:27Z",
   "links": {
     "commits": [
-      "95844e2"
+      "95844e2",
+      "a0400ac"
     ],
     "files": [
       "src/Hba.Workbench.Tests/MemoryProfileTests.cs"

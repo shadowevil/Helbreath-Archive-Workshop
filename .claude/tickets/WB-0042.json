@@ -1,7 +1,7 @@
 {
   "id": "WB-0042",
   "summary": "Use hba-lib's PeekHeader and VerifyKey instead of the hand-rolled header read and wrong-key probe",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "ui",
   "target_patch": "wb-20",
@@ -11,10 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-10-31T22:47:21Z",
-  "updated": "2026-11-01T00:58:21Z",
+  "updated": "2026-11-01T04:27:24Z",
   "links": {
     "commits": [
-      "95844e2"
+      "95844e2",
+      "a0400ac"
     ],
     "files": [],
     "tickets": [

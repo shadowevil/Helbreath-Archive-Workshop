@@ -1,7 +1,7 @@
 {
   "id": "WB-0023",
   "summary": "Saving a spanned archive with a 1 MiB part size always fails: 'part size 1048576 is too small to hold the archive directory'",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "ui",
   "target_patch": "wb-20",
@@ -13,10 +13,11 @@
   ],
   "author": "test",
   "created": "2026-10-01T04:30:30Z",
-  "updated": "2026-11-01T00:58:20Z",
+  "updated": "2026-11-01T04:27:21Z",
   "links": {
     "commits": [
-      "95844e2"
+      "95844e2",
+      "a0400ac"
     ],
     "files": [
       "src/Hba.Workbench/MainWindow.axaml.cs:579"

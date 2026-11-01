@@ -1,7 +1,7 @@
 {
   "id": "WB-0046",
   "summary": "extract_all freezes the app for its whole run (19 s at 25k entries, 183 s at 250k, over 300 s at 500k)",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "automation",
   "target_patch": "wb-20",
@@ -11,10 +11,11 @@
   ],
   "author": "test",
   "created": "2026-11-01T00:06:36Z",
-  "updated": "2026-11-01T00:58:21Z",
+  "updated": "2026-11-01T04:27:26Z",
   "links": {
     "commits": [
-      "95844e2"
+      "95844e2",
+      "a0400ac"
     ],
     "files": [],
     "tickets": [

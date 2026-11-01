@@ -1,7 +1,7 @@
 {
   "id": "WB-0045",
   "summary": "save_archive on an archive over 2 GB returns ok:true without the disk proof (File too long, 2 GB read limit)",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "automation",
   "target_patch": "wb-20",
@@ -11,10 +11,11 @@
   ],
   "author": "test",
   "created": "2026-11-01T00:06:35Z",
-  "updated": "2026-11-01T00:58:21Z",
+  "updated": "2026-11-01T04:27:26Z",
   "links": {
     "commits": [
-      "95844e2"
+      "95844e2",
+      "a0400ac"
     ],
     "files": [],
     "tickets": [
