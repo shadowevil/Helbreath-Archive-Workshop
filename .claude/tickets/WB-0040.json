@@ -10,9 +10,11 @@
   ],
   "author": "pm",
   "created": "2026-10-31T22:18:17Z",
-  "updated": "2026-10-31T23:23:15Z",
+  "updated": "2026-11-01T15:41:51Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "5f73172"
+    ],
     "files": [
       "src/Hba.Workbench/MainWindow.axaml.cs"
     ],

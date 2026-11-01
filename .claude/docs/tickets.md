@@ -8,7 +8,7 @@ the user can see them. **Chat is still where a finding is reported; the ticket i
 `tickets` project skill (`.claude/skills/tickets/SKILL.md`) is the procedure for reading, filing, updating and
 closing; this doc holds the rules it follows. Where they differ, this doc wins.
 
-Ticket system version: **1.4.0** (Ticket Master's release, taken whole; WB-0057). Our section numbers predate the
+Ticket system version: **1.4.2** (Ticket Master's release, taken whole; WB-0057). Our section numbers predate the
 release template and are ours to keep: its sect. 5a is our sect. 6, its sect. 6 our sect. 7, its sect. 7 our
 sect. 8. The skill names the sections it relies on, and its Settings "Rules doc" row maps each name to our number.
 
@@ -152,7 +152,8 @@ tracker (Ticket Master's `ADOPTING.md`, "Migrating from another tracker"), not f
   tickets (`links.blocks names X, but X's links.blocked_by lacks Y: run tickets.py set ...`), no ticket both
   blocking and blocked by the same one, a comment not dated before its ticket, `updated` not before `created`.
   It prints `WARNING <id>: mentions <ids> in its body or comments, which is not in the store` (a warning, not a
-  failure) for a mentioned id with no ticket. It exits 1 on any problem - run it
+  failure) for a mentioned id with no ticket, and `WARNING N done ticket(s) have no commit link (<ids>)` for done
+  tickets closed before the writers refused that. It exits 1 on any problem - run it
   after editing tickets, and before a commit that touches `.claude/tickets/`.
 - The body file lives in the author's scratch (`.claude/scratch/<role>/<task>/`), never among the tickets, and
   is deleted after use; `--body-file -` needs no file at all. A body file that cannot be read stops the command
@@ -317,7 +318,11 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
   the user finds what waits on them. Once the user has answered, move it on (`in_progress`, `verified`, ...).
 - **Close with evidence**: `set <id> --status done --link-commit <hash>`, and append a line to the body saying
   what verified it (the check and its result). Reviewed work is `done` only after the review passes, usually from
-  `verified`, and `done` always needs the commit link. `wont_do` needs a line saying why.
+  `verified`, and `done` always needs the commit link: `set`, `new` and `author.py new`/`draft` refuse status
+  `done` while `links.commits` is empty and the same command adds none (`--link-commit <hash>`, or `links.commits`
+  in `--from-json`). `import` still takes an old done ticket without one, and `validate` only warns about it.
+  `wont_do` needs a line saying why.
+<!-- project:begin rules -->
 - **Who writes.** The PM (the main session) files and updates tickets and owns severity and `target_patch`
   calls on tickets the user filed, and anything the user must decide. Agents may file tickets (any `--owner`:
   a finding is a finding) and update tickets in their own area, always through the CLI, and name every id they
@@ -327,6 +332,7 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
   update tickets in their own area only.
 - A ticket that becomes a design question moves its reasoning to a plan or decision doc under `.claude/docs/`
   and links it; the ticket keeps the ask.
+<!-- project:end rules -->
 
 ## 6. Ticket requests from other agents
 

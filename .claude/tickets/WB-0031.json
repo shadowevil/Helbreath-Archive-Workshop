@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-20T20:55:04Z",
-  "updated": "2026-10-20T21:23:56Z",
+  "updated": "2026-11-01T15:41:49Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "e323472"
+    ],
     "files": [
       "src/Hba.Workbench/Integration/IntegrationController.cs",
       "src/Hba.Workbench/MainWindow.Automation.cs"
