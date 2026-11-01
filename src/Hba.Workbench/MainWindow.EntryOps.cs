@@ -280,8 +280,9 @@ public partial class MainWindow
 
     // Builds an archive entry from a file's bytes. An image file (by source extension) is decoded to
     // straight-alpha RGBA and stored as an Image entry, so it renders and can be sliced with Auto
-    // rectangle - matching how .hba stores images (decoded pixels, not the encoded file). Anything
-    // else (or an image that fails to decode) is stored as raw Data. The Path is assigned by the
+    // rectangle - matching how .hba stores images (decoded pixels, not the encoded file). WAV PCM and
+    // Ogg Vorbis become Audio entries (below). Anything else (or an image that fails to decode) is
+    // stored as raw Data. The Path is assigned by the
     // caller (which uses the resulting Type to decide whether to keep the extension).
     private static Entry MakeEntry(string sourcePath, byte[] bytes)
     {
@@ -304,6 +305,13 @@ public partial class MainWindow
             {
                 // not a decodable image after all - fall through to raw Data
             }
+        }
+        // Audio by content (WB-0060). WAV PCM and Ogg Vorbis, the codecs Hba.Core has, become Audio
+        // entries holding the whole original file with the header's meta; every other audio format
+        // stays Data (it still plays in the viewer). Either way the extension is kept.
+        if (AudioProbe.Detect(bytes, sourcePath) is { } audio && AudioProbe.MetaFor(bytes, audio) is { } meta)
+        {
+            return new Entry { Type = EntryType.Audio, Raw = bytes, Audio = meta };
         }
         return new Entry { Type = EntryType.Data, Raw = bytes };
     }

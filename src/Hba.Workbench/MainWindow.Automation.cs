@@ -88,7 +88,7 @@ public partial class MainWindow : IAutomationHost
         IReadOnlyList<FrameInfo>? frames = e.Type == EntryType.Spritesheet && e.Sheet is { } sheet
             ? sheet.Frames.Select((f, i) => new FrameInfo(i, f.X, f.Y, f.W, f.H, f.PivotX, f.PivotY)).ToList()
             : null;
-        return new EntryDetailResult(new EntryDetail(Describe(e), text, frames, truncated, total, textOffset, next), null);
+        return new EntryDetailResult(new EntryDetail(Describe(e), text, frames, truncated, total, textOffset, next, DescribeAudio(e)), null);
     });
 
     public Task<FramesResult> GetFramesAsync(string? path, string? archive = null) => OnUi(() =>
@@ -464,6 +464,54 @@ public partial class MainWindow : IAutomationHost
         }
         return new ActionResult(true, msg);
     });
+
+    public Task<AudioControlResult> AudioControlAsync(string action, double? positionSec) => OnUi(() =>
+    {
+        var (ok, message, status) = AudioControl(action, positionSec);
+        return new AudioControlResult(ok, message, status);
+    });
+
+    // Extensions (and no extension) under which a Data entry may plausibly hold audio bytes.
+    private static readonly HashSet<string> AudioPlausibleExts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "", ".wav", ".wave", ".mp3", ".ogg", ".oga", ".opus", ".flac", ".mp4", ".m4a", ".aac", ".wma", ".m4b", ".mp2", ".mpga", ".bin", ".dat", ".raw",
+    };
+
+    // get_entry's audio block: only for the requested entry, and without keeping its payload resident.
+    // An Audio entry is described from its AudioMeta (no payload read); only if that is absent is it probed.
+    // A Data entry is probed only when its extension makes audio plausible. Any payload the probe had to
+    // load is unloaded again, as the viewer does, unless the entry was already resident or is on screen.
+    private AudioDetail? DescribeAudio(Entry e)
+    {
+        if (e.Type == EntryType.Audio && e.Audio is { } m)
+        {
+            double? dur = m.SampleRate > 0 && m.FrameCount > 0 ? (double)m.FrameCount / m.SampleRate : null;
+            string name = m.Codec switch { AudioCodec.WavPcm => "wav pcm", AudioCodec.OggVorbis => "ogg vorbis", _ => $"codec {(ushort)m.Codec}" };
+            return new AudioDetail(name, (int)m.SampleRate, m.Channels, dur, "audio");
+        }
+        bool isAudioType = e.Type == EntryType.Audio;
+        if (!isAudioType && !(e.Type == EntryType.Data && AudioPlausibleExts.Contains(System.IO.Path.GetExtension(e.Path))))
+        {
+            return null;
+        }
+        bool wasResident = e.IsMaterialized;
+        try
+        {
+            if (AudioProbe.Detect(e.Raw, e.Path) is { } info)
+            {
+                return new AudioDetail(info.Name, info.SampleRate, info.Channels, info.DurationSec, isAudioType ? "audio" : "data");
+            }
+        }
+        catch (Exception) { }
+        finally
+        {
+            if (!wasResident && !ReferenceEquals(e, _currentEntry))
+            {
+                e.Unload();
+            }
+        }
+        return isAudioType ? new AudioDetail("unknown audio", 0, 0, null, "audio") : null;
+    }
 
     public Task<ActionResult> AnimationControlAsync(string action, int? speedMs, int? frame) => OnUi(() =>
     {

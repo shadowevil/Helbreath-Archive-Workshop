@@ -605,6 +605,29 @@ public sealed class IntegrationController : IDisposable
                 return act is null ? ToolResult.Err("'action' is required.") : AsResult(await _host.AnimationControlAsync(act, Int(a, "speedMs", 5, 60000), Int(a, "frame")));
             }));
 
+        _registry.Register(new ToolDef(
+            "audio_control",
+            "Control the audio player of the CURRENT entry (the one select_entry or a tree click shows). action = play, pause, stop, seek, or state. 'seek' needs 'positionSec' (seconds, >= 0 and within the duration). 'state' only reports. Supports every format the player decodes (wav, mp3, ogg, flac, mp4/aac, wma and more). Reply: {ok, message, audio?: {path, format, sampleRate, channels, durationSec, positionSec, state: opening|playing|paused|stopped, error}}. While the decoder is still opening, 'state' answers ok with state 'opening'; play/pause/stop/seek refuse with: <path> is still opening; try again (the host waits up to 250 ms first, so small files answer at once). An Audio entry with an unknown codec id is named 'codec <n>' ('unknown audio' with no meta) and refuses with: cannot play codec <n>: the format is not recognised. 'state' is a query: on an entry that cannot be decoded it still answers ok:true and puts the reason in audio.error. 'seek' on a stopped or finished player leaves the state 'paused' at the new position. For play/pause/stop/seek every failure is {ok:false, error}: no entry selected, the entry is not audio, the format cannot be decoded (the error says why), an unknown action, or a missing or out-of-range positionSec.",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    action = new { type = "string", @enum = AudioArgs.Actions },
+                    positionSec = new { type = "number", minimum = 0, description = "Target position in seconds for 'seek' (>= 0, at most the duration)." },
+                },
+                required = new[] { "action" },
+            },
+            IntegrationMode.Observe,
+            async a =>
+            {
+                var (act, err) = AudioArgs.Validate(Str(a, "action"), ToolArgs.Num(a, "positionSec"));
+                if (act is null) return ToolResult.Err(err!);
+                var r = await _host.AudioControlAsync(act, ToolArgs.Num(a, "positionSec"));
+                if (!r.Ok) return ToolResult.Err(r.Message);
+                return ToolResult.Json(new { ok = true, message = r.Message, audio = r.Status });
+            }));
+
         // --- Full mode: content mutation (gated by IntegrationMode.Full) ------------------
 
         _registry.Register(new ToolDef(

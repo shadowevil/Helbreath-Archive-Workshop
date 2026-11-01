@@ -39,6 +39,7 @@ public interface IAutomationHost
     Task<ActionResult> ViewAnimationAsync(string? backdrop, int? speedMs, bool? play, bool? guides, bool? onion,
         bool? trail, int? referenceHeight);
     Task<ActionResult> AnimationControlAsync(string action, int? speedMs, int? frame);
+    Task<AudioControlResult> AudioControlAsync(string action, double? positionSec);
 
     // Full mode: mutate archive content in memory (marks the archive dirty) or save it to disk.
     Task<ActionResult> AddFrameAsync(int x, int y, int w, int h, int? pivotX, int? pivotY);
