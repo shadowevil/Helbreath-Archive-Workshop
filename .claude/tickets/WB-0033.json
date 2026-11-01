@@ -1,10 +1,10 @@
 {
   "id": "WB-0033",
   "summary": "screenshot captures before its mode and argument checks, so a refused call still does the capture",
-  "status": "open",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "automation",
-  "target_patch": "backlog",
+  "target_patch": "wb-20",
   "tags": [
     11,
     5,
@@ -12,9 +12,11 @@
   ],
   "author": "pm",
   "created": "2026-10-20T21:19:55Z",
-  "updated": "2026-10-20T21:19:55Z",
+  "updated": "2026-11-01T00:58:21Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [
       "src/Hba.Workbench/Integration/IntegrationController.cs"
     ],
@@ -22,5 +24,5 @@
       "WB-0031"
     ]
   },
-  "body": "Found by the read-only review of WB-0031 (2026-10-20); pre-existing, not introduced by that change.\n\n**Fault:** `screenshot` (`IntegrationController.cs`, about lines 162-176 as of 2026-10-20) captures the windows before it checks Full mode, the `.png` extension and the destination path, so a call that is then refused has already done the capture work.\n\n**Fix:** run every argument and mode check before the capture.\n\n**Done when:** a refused `screenshot` (Observe mode, a non-.png `destFile`, a relative path) returns `ok:false` without capturing, verified over MCP.\n"
+  "body": "Found by the read-only review of WB-0031 (2026-10-20); pre-existing, not introduced by that change.\n\n**Fault:** `screenshot` (`IntegrationController.cs`, about lines 162-176 as of 2026-10-20) captures the windows before it checks Full mode, the `.png` extension and the destination path, so a call that is then refused has already done the capture work.\n\n**Fix:** run every argument and mode check before the capture.\n\n**Done when:** a refused `screenshot` (Observe mode, a non-.png `destFile`, a relative path) returns `ok:false` without capturing, verified over MCP.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }

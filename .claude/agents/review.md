@@ -33,8 +33,8 @@ and every write goes to an absolute path inside the project. A refusal costs a t
 1. **Correctness:** the change does what the goal says; error paths, null and empty inputs, threading
    (UI-thread members called from automation), disposal of archives and file handles.
 2. **The ui <-> automation contract:** the `MainWindow` members, `IAutomationHost`, the DTOs and the MCP
-   tool table agree on names, signatures, result shapes and failure texts; `hba-workbench-mcp.md` matches
-   the tool surface (`.claude/agents/automation.md` "Standards").
+   tool table agree on names, signatures, result shapes and failure texts; `hba-workbench-mcp.md` (index) and its
+   sidecars in `hba-workbench-mcp/` match the tool surface (`.claude/agents/automation.md` "Standards").
 3. **Standards:** edits go through undo history and mark the archive dirty; saves stay atomic; the pivot
    convention; Observe/Full gating; no secret (token, key bytes) logged or returned
    (`.claude/agents/ui.md` and `automation.md` "Standards").

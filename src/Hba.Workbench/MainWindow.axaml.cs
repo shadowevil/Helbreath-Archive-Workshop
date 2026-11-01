@@ -196,12 +196,23 @@ public partial class MainWindow : Window
 
     private async void OnCloseAll(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
     {
+        // Nothing is closed while any archive is being extracted (checked again after the prompts).
+        if (_open.FirstOrDefault(o => o.Extracting) is { } busy)
+        {
+            ExtractBusy(busy);
+            return;
+        }
         foreach (var owner in _open.ToList())
         {
             if (!await ConfirmCloseAsync(owner))
             {
                 return;
             }
+        }
+        if (_open.FirstOrDefault(o => o.Extracting) is { } late)
+        {
+            ExtractBusy(late);
+            return;
         }
         // Each archive leaves through RemoveArchive, so its undo stacks, the active pointer and the
         // viewer are detached and its file handles are closed.
@@ -259,9 +270,9 @@ public partial class MainWindow : Window
         {
             return;
         }
-        if (!await ConfirmCloseAsync(owner))
+        if (ExtractBusy(owner) is not null || !await ConfirmCloseAsync(owner) || ExtractBusy(owner) is not null)
         {
-            return;
+            return; // checked again after the prompt: an extract may have started while it was up
         }
         RemoveArchive(owner);
     }
@@ -293,10 +304,9 @@ public partial class MainWindow : Window
             _roots.RemoveAt(idx);
         }
         ReleaseArchive(owner); // its file handles: the files can now be renamed or deleted from outside
-        SupersedeView(); // the viewer is cleared below: a decode still running must not refill it
-        TabStrip.IsVisible = false;
-        Breadcrumb.IsVisible = false;
-        ShowPlaceholder(_open.Count == 0 ? "Open a .hba archive to browse its contents." : "Select an entry to inspect it.");
+        // The viewer is cleared, and with it the current entry (even one of another archive): what
+        // get_state reports as current must be what is on screen (WB-0024).
+        ClearCurrentView(_open.Count == 0 ? "Open a .hba archive to browse its contents." : "Select an entry to inspect it.");
         UpdateStatus();
     }
 

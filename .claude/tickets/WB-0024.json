@@ -1,10 +1,10 @@
 {
   "id": "WB-0024",
   "summary": "Stale viewer error text and get_state.currentEntry after the current entry is deleted or the archive reloaded",
-  "status": "open",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "ui",
-  "target_patch": "next",
+  "target_patch": "wb-20",
   "tags": [
     2,
     16,
@@ -12,13 +12,15 @@
   ],
   "author": "test",
   "created": "2026-10-01T04:30:30Z",
-  "updated": "2026-10-01T04:30:30Z",
+  "updated": "2026-11-01T00:58:20Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [],
     "tickets": [
       "WB-0017"
     ]
   },
-  "body": "After an unreadable (corrupt) entry is deleted and the archive reloaded, the viewer keeps showing the old read-failure text, and `get_state.currentEntry` keeps naming an entry that no longer exists.\n\nMeasured 2026-09-30 over MCP (Debug build, port 4010) on a copy of effects.hba with `sprites/effects/glow_blue` corrupted:\n- `select_entry` glow_blue: reply `{ok:true,\"Selected ...\"}`; screenshot shows \"Could not read sprites/effects/glow_blue: content hash mismatch ...\" (WB-0017 behaviour, as designed).\n- `delete_entry` glow_blue, `save_archive` (ok, 153 entries), `reload_archive`: `list_entries` has 153 entries and no glow_blue, `get_entry` glow_blue returns `no entry found`. But a screenshot taken after the reload still shows the \"Could not read sprites/effects/glow_blue ...\" message in the viewer (no tab, no entry), and `get_state.currentEntry` still reports `{\"path\":\"sprites/effects/glow_blue\", ...}` with the old sizes.\n- The staleness of `currentEntry` is not specific to corruption: `select_entry` abaddon_death_1, `delete_entry` abaddon_death_1, `get_state` still reports `currentEntry` abaddon_death_1.\n\nNot known: whether `currentEntry` staleness after delete predates this change set (it is likely older; the stale viewer text is from the WB-0017 change). Frame tools then answer `select a spritesheet entry first.`\n\n**Done when:** after the current entry is deleted or its archive is reloaded, the viewer is cleared (no stale read-failure text) and `get_state` omits `currentEntry` (or names the real current entry); `test` verifies over MCP with a screenshot.\n\nSource: test run 2026-09-30, WB-0017 verification (E3/E4), scratch deleted.\n"
+  "body": "After an unreadable (corrupt) entry is deleted and the archive reloaded, the viewer keeps showing the old read-failure text, and `get_state.currentEntry` keeps naming an entry that no longer exists.\n\nMeasured 2026-09-30 over MCP (Debug build, port 4010) on a copy of effects.hba with `sprites/effects/glow_blue` corrupted:\n- `select_entry` glow_blue: reply `{ok:true,\"Selected ...\"}`; screenshot shows \"Could not read sprites/effects/glow_blue: content hash mismatch ...\" (WB-0017 behaviour, as designed).\n- `delete_entry` glow_blue, `save_archive` (ok, 153 entries), `reload_archive`: `list_entries` has 153 entries and no glow_blue, `get_entry` glow_blue returns `no entry found`. But a screenshot taken after the reload still shows the \"Could not read sprites/effects/glow_blue ...\" message in the viewer (no tab, no entry), and `get_state.currentEntry` still reports `{\"path\":\"sprites/effects/glow_blue\", ...}` with the old sizes.\n- The staleness of `currentEntry` is not specific to corruption: `select_entry` abaddon_death_1, `delete_entry` abaddon_death_1, `get_state` still reports `currentEntry` abaddon_death_1.\n\nNot known: whether `currentEntry` staleness after delete predates this change set (it is likely older; the stale viewer text is from the WB-0017 change). Frame tools then answer `select a spritesheet entry first.`\n\n**Done when:** after the current entry is deleted or its archive is reloaded, the viewer is cleared (no stale read-failure text) and `get_state` omits `currentEntry` (or names the real current entry); `test` verifies over MCP with a screenshot.\n\nSource: test run 2026-09-30, WB-0017 verification (E3/E4), scratch deleted.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }

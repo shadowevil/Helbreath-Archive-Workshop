@@ -38,6 +38,9 @@ internal static class ArchiveTree
         // Synthesized manifest listing as the first node (the "physical tree").
         level0.Add(new TreeNode { Name = "manifest", FullPath = "", Owner = owner, IsManifest = true, Icon = icons.Json });
 
+        // Folders by full path: one lookup per path segment instead of a scan of the level's nodes,
+        // which grew with the number of siblings (WB-0048).
+        var folders = new Dictionary<string, TreeNode>(System.StringComparer.Ordinal);
         foreach (var entry in owner.Archive.Entries())
         {
             var parts = entry.Path.Split('/');
@@ -58,10 +61,10 @@ internal static class ArchiveTree
                 }
                 else
                 {
-                    var folder = level.FirstOrDefault(n => n.IsFolder && !n.IsManifest && n.Name == parts[i]);
-                    if (folder is null)
+                    if (!folders.TryGetValue(cur, out var folder))
                     {
                         folder = new TreeNode { Name = parts[i], FullPath = cur, Owner = owner };
+                        folders.Add(cur, folder);
                         level.Add(folder);
                     }
                     level = folder.Children;

@@ -19,7 +19,9 @@ public sealed class FrameEditorView : Border
     private readonly List<Frame> _frames;
     private readonly Action _onSave;
     private readonly Action _onDirty;
-    private readonly Action<bool> _onBeforeEdit; // snapshot for undo (bool = coalesce rapid changes)
+    // Asked before every edit: snapshots for undo (bool = coalesce rapid changes) and answers whether
+    // the edit may go ahead (false while the archive is being extracted; the panel then reverts).
+    private readonly Func<bool, bool> _onBeforeEdit;
 
     private readonly TextBlock _title = new();
     private readonly IntStepper _x = new(0, 65535);
@@ -32,7 +34,7 @@ public sealed class FrameEditorView : Border
     private readonly Button _center;
     private int _selected = -1;
 
-    public FrameEditorView(SpriteCanvas canvas, Entry entry, Action onSave, Action onDirty, Action<bool> onBeforeEdit)
+    public FrameEditorView(SpriteCanvas canvas, Entry entry, Action onSave, Action onDirty, Func<bool, bool> onBeforeEdit)
     {
         _canvas = canvas;
         _frames = entry.Sheet?.Frames ?? new List<Frame>();
@@ -121,7 +123,10 @@ public sealed class FrameEditorView : Border
 
     public int AddFrameAt(int x, int y, int w, int h, int px, int py)
     {
-        _onBeforeEdit(false);
+        if (!_onBeforeEdit(false))
+        {
+            return -1; // refused (the archive is being extracted)
+        }
         _frames.Add(new Frame { X = Clamp16(x), Y = Clamp16(y), W = Clamp16(w), H = Clamp16(h), PivotX = ClampS16(px), PivotY = ClampS16(py) });
         _canvas.UpdateFrames(_frames);
         SelectFrame(_frames.Count - 1);
@@ -135,7 +140,10 @@ public sealed class FrameEditorView : Border
         {
             return false;
         }
-        _onBeforeEdit(false);
+        if (!_onBeforeEdit(false))
+        {
+            return false; // refused (the archive is being extracted)
+        }
         var f = _frames[index];
         if (x is int xv) f.X = Clamp16(xv);
         if (y is int yv) f.Y = Clamp16(yv);
@@ -168,7 +176,11 @@ public sealed class FrameEditorView : Border
         {
             return;
         }
-        _onBeforeEdit(true); // coalesce rapid stepper edits into one undo step
+        if (!_onBeforeEdit(true)) // coalesce rapid stepper edits into one undo step
+        {
+            UpdatePanel(_selected); // refused: show the frame's values again
+            return;
+        }
         var f = _frames[_selected];
         f.X = (ushort)_x.Value;
         f.Y = (ushort)_y.Value;
@@ -183,7 +195,10 @@ public sealed class FrameEditorView : Border
 
     private void AddFrame()
     {
-        _onBeforeEdit(false);
+        if (!_onBeforeEdit(false))
+        {
+            return;
+        }
         _frames.Add(new Frame { W = 16, H = 16 });
         _canvas.UpdateFrames(_frames);
         SelectFrame(_frames.Count - 1);
@@ -196,7 +211,10 @@ public sealed class FrameEditorView : Border
         {
             return;
         }
-        _onBeforeEdit(false);
+        if (!_onBeforeEdit(false))
+        {
+            return;
+        }
         int i = _selected;
         _frames.RemoveAt(i);
         _canvas.SelectedIndex = -1;

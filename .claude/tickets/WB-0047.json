@@ -1,0 +1,24 @@
+{
+  "id": "WB-0047",
+  "summary": "get_entry text is silently capped at 200,000 characters (undocumented), so read-back of large set_entry_text looks like a failed write",
+  "status": "in_review",
+  "severity": "low",
+  "owner_area": "automation",
+  "target_patch": "wb-20",
+  "tags": [
+    11
+  ],
+  "author": "test",
+  "created": "2026-11-01T00:06:36Z",
+  "updated": "2026-11-01T00:58:22Z",
+  "links": {
+    "commits": [
+      "95844e2"
+    ],
+    "files": [],
+    "tickets": [
+      "WB-0044"
+    ]
+  },
+  "body": "Found by WB-0044 while testing hba-game's report that `set_entry_text` \"couldn't carry\" a 1.34 MB JSON.\n\n**Measured.** `set_entry_text` is not limited: on a 25,000-entry archive it accepted 64 KB, 256 KB, 1 MB, 1.34 MB, 2 MB, 4 MB, 8 MB and 16 MB texts, each `{ok:true, message:'Set text of ... (N bytes).'}` in 0.01-0.22 s. For 1,340,010 bytes the entry was verified end to end: `get_entry` info `rawSize: 1340010`, then `save_archive` (25,000 entries), `reload_archive`, `extract_entry` gave a file of 1,340,010 bytes with an identical sha256 to what was sent.\n\nWhat failed is the read-back: `get_entry includeText:true` returns at most 200,000 characters and ends with `\\n...(+1140010 more chars)` (cap `TextCap`, `MainWindow.Automation.cs:50`). Text above 200 KB therefore never compares equal, which looks like a failed write. The cap is not in `hba-workbench-mcp.md`, and there is no argument to read past it.\n\n**Done when:** the cap is documented in `hba-workbench-mcp.md` next to `get_entry`, the reply carries an explicit `truncated: true` and the total length (it has only the marker string today), and `get_entry` has a way to fetch the whole text or a range (e.g. `offset` / `maxChars`), verified by reading back a 1.34 MB text and comparing it equal.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
+}

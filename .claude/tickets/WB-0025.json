@@ -1,10 +1,10 @@
 {
   "id": "WB-0025",
   "summary": "update_frame / add_frame on a selected-but-unreadable sheet say 'select a spritesheet entry first.'",
-  "status": "open",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "ui",
-  "target_patch": "next",
+  "target_patch": "wb-20",
   "tags": [
     11,
     9,
@@ -12,14 +12,16 @@
   ],
   "author": "test",
   "created": "2026-10-01T04:30:30Z",
-  "updated": "2026-10-01T04:30:30Z",
+  "updated": "2026-11-01T00:58:20Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [],
     "tickets": [
       "WB-0017",
       "WB-0020"
     ]
   },
-  "body": "Over MCP, `update_frame` and `add_frame` on a sheet that was selected but could not be read answer `select a spritesheet entry first.`, which is wrong and sends an agent in the wrong direction: the entry IS a selected spritesheet, it just failed its content hash.\n\nMeasured 2026-09-30 over MCP (Debug build, port 4010), effects.hba copy with `sprites/effects/glow_blue` corrupted: `select_entry` glow_blue (reply `ok:true`), then `update_frame {index:1,pivotX:-37}` -> `{\"ok\":false,\"error\":\"select a spritesheet entry first.\"}` and `add_frame {x:0,y:0,w:4,h:4}` -> the same. `get_state.currentEntry` names glow_blue as a Spritesheet with frameCount 6, and `get_frames` / `get_entry` return its 6 frames, so the metadata is readable while the frame editor never loaded. The same wording appears after a `reload_archive` (no current sheet).\n\nThis is the \"gap\" `automation` documented under WB-0017 (select_entry reports ok while the read failure is only on screen), seen from the edit side. It is also the reason `update_frame` does not reach the WB-0020 crash path over MCP.\n\nNot known: whether the message comes from the host (`MainWindow.Automation.cs`) or the editor's state.\n\n**Done when:** a frame tool called while the current entry is unreadable (or no sheet is loaded) says which of the two it is (for example `current entry 'X' could not be read: <reason>`), and `test` verifies the wording over MCP on a corrupted copy.\n\nSource: test run 2026-09-30, WB-0017 verification (E5), scratch deleted.\n"
+  "body": "Over MCP, `update_frame` and `add_frame` on a sheet that was selected but could not be read answer `select a spritesheet entry first.`, which is wrong and sends an agent in the wrong direction: the entry IS a selected spritesheet, it just failed its content hash.\n\nMeasured 2026-09-30 over MCP (Debug build, port 4010), effects.hba copy with `sprites/effects/glow_blue` corrupted: `select_entry` glow_blue (reply `ok:true`), then `update_frame {index:1,pivotX:-37}` -> `{\"ok\":false,\"error\":\"select a spritesheet entry first.\"}` and `add_frame {x:0,y:0,w:4,h:4}` -> the same. `get_state.currentEntry` names glow_blue as a Spritesheet with frameCount 6, and `get_frames` / `get_entry` return its 6 frames, so the metadata is readable while the frame editor never loaded. The same wording appears after a `reload_archive` (no current sheet).\n\nThis is the \"gap\" `automation` documented under WB-0017 (select_entry reports ok while the read failure is only on screen), seen from the edit side. It is also the reason `update_frame` does not reach the WB-0020 crash path over MCP.\n\nNot known: whether the message comes from the host (`MainWindow.Automation.cs`) or the editor's state.\n\n**Done when:** a frame tool called while the current entry is unreadable (or no sheet is loaded) says which of the two it is (for example `current entry 'X' could not be read: <reason>`), and `test` verifies the wording over MCP on a corrupted copy.\n\nSource: test run 2026-09-30, WB-0017 verification (E5), scratch deleted.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }

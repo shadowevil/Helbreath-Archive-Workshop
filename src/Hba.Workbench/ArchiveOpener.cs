@@ -14,8 +14,8 @@ internal sealed record OpenAttempt(
 
 internal static class ArchiveOpener
 {
-    // The off-thread half of an open: reads the header, opens the archive with each candidate key in
-    // turn, probes an encrypted one for a wrong key, and fingerprints the one that opens. Touches no
+    // The off-thread half of an open: peeks at the header, opens the archive with each candidate key in
+    // turn, checks an encrypted one for a wrong key (Archive.VerifyKey), and fingerprints the one that opens. Touches no
     // UI or window state (`keys` is a copy of the store taken on the UI thread). An archive it refuses
     // is disposed here; one it returns belongs to the caller. MainWindow.LoadArchiveCoreAsync runs it
     // inside Task.Run.
@@ -55,9 +55,11 @@ internal static class ArchiveOpener
                 {
                     candidate = Archive.Open(path, bytes);
                 }
-                catch (System.IO.InvalidDataException ex) when (KeyProbe.IsAuthFailure(ex))
+                catch (WrongKeyException)
                 {
-                    // Only an encrypted dictionary is read (and so can fail) inside Open itself.
+                    // Only an encrypted dictionary is read (and so can fail) inside Open itself: its tag
+                    // does not authenticate under this key (the trailer hash already ruled out damage).
+                    // Caught by type, before the outer handler that reports any other IOException.
                     wrongKeyText = $"Wrong key for {name}: its dictionary failed to decrypt.";
                     continue;
                 }

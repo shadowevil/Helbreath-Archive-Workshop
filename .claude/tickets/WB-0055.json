@@ -1,0 +1,23 @@
+{
+  "id": "WB-0055",
+  "summary": "Global write_guard: commands of very many short parts still near the 10 s timeout (decision: deeper caching or a size cap)",
+  "status": "done",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "backlog",
+  "tags": [
+    15,
+    12
+  ],
+  "author": "pm",
+  "created": "2026-11-01T01:01:14Z",
+  "updated": "2026-11-01T02:08:12Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "WB-0009"
+    ]
+  },
+  "body": "Follow-up to WB-0009 (installed 2026-10-31). The global write_guard is now linear in command length, but a command made of very many short parts can still approach its 10 s timeout, past which Claude Code lets the call through unchecked.\n\nMeasured on the staged (now live) code, subprocess, best of 3: 250,000 `echo N;` parts + `rm -rf build` (3.1 MB) 9.85 s (was 24.2 s); 10,000 `touch <path>;` parts (979 KB) 6.5 s (was 9.6 s). Profile: per-part rule work dominates - W3/W4/W5 each resolve every write target separately (~12 `nt._getfinalpathname` per target), W5 calls `paths.temp_roots()` per target, W3's scan runs three times (reused by W4 and W5), and the 4,096-entry token cache never reuses at 250k distinct parts. Evidence: `.claude/scratch/pm/WB-0009/many_parts_*.txt`.\n\n**Decision needed (user):** (a) per-call caches for resolved paths and `temp_roots()` plus one shared W3 scan (more change to a security hook; staged, reviewed and differential-tested like WB-0009), and/or (b) a cap on parts or bytes inspected that logs a `too-large` hit row and either denies or fails open.\n\n**Done when:** the chosen option is installed after review and approval, and 250,000 parts finish well under 10 s (or are handled by the cap), with the self-test and the replay corpus showing identical decisions.\n"
+}

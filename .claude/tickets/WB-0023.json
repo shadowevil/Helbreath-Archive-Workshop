@@ -1,10 +1,10 @@
 {
   "id": "WB-0023",
   "summary": "Saving a spanned archive with a 1 MiB part size always fails: 'part size 1048576 is too small to hold the archive directory'",
-  "status": "open",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "ui",
-  "target_patch": "next",
+  "target_patch": "wb-20",
   "tags": [
     2,
     14,
@@ -13,9 +13,11 @@
   ],
   "author": "test",
   "created": "2026-10-01T04:30:30Z",
-  "updated": "2026-10-01T04:30:30Z",
+  "updated": "2026-11-01T00:58:20Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [
       "src/Hba.Workbench/MainWindow.axaml.cs:579"
     ],
@@ -23,5 +25,5 @@
       "WB-0014"
     ]
   },
-  "body": "A spanned archive whose part size is small cannot be saved at all: every `save_archive` fails and nothing on disk changes. The Workbench re-saves a spanned archive with the part size it read from the archive (`MainWindow.axaml.cs:579`, `new SplitConfig(true, Max(1, archive.PartSizeBytes / 1 MiB))`, as of 2026-09-30), and Hba.Core rejects a part cap under its fixed overhead plus a 1 MiB parts-table reserve (`Hba.Core/Archive.cs:535-541`).\n\nMeasured 2026-09-30 over MCP (Debug build, port 4010) on a copy of the hba-lib golden `dotnet-spanned.hba` + `.hbap1` (50 entries, `get_state` `spanned:true`, part size 1 MiB):\n- `save_archive` after `set_entry_text` on `bin/noise.bin`: `{\"ok\":false,\"error\":\"Save failed: part size 1048576 is too small to hold the archive directory\"}`.\n- same reply for `save_archive` with `recompress:true` on the clean archive, a plain `save_archive` on the clean archive, and after `add_file`.\n- the files on disk were unchanged and no `.tmp` remained (clean failure, no data loss).\n- Control: the real minimaps set (5 files, ~99 MB parts) saves fine: 2.9 s, `entries:188`, 5 files, all sizes and sha256 match disk, reload verifies.\n\nNot known: whether the split dialog lets a user pick 1 MB parts (the same failure would follow), and whether hba-lib intends 1 MiB parts to be savable. The message names a byte count and not the cause (the part size is the archive's own, not the Settings value of 99 MB).\n\n**Done when:** either a spanned archive with a 1 MiB part size saves (the Workbench raises the cap to the smallest workable size, or Hba.Core accepts it), or the save refuses with a message that names the part size and says how to fix it (re-split), and `test` verifies on the golden spanned copy.\n\nSource: test run 2026-09-30, WB-0014 verification (F), scratch deleted.\n"
+  "body": "A spanned archive whose part size is small cannot be saved at all: every `save_archive` fails and nothing on disk changes. The Workbench re-saves a spanned archive with the part size it read from the archive (`MainWindow.axaml.cs:579`, `new SplitConfig(true, Max(1, archive.PartSizeBytes / 1 MiB))`, as of 2026-09-30), and Hba.Core rejects a part cap under its fixed overhead plus a 1 MiB parts-table reserve (`Hba.Core/Archive.cs:535-541`).\n\nMeasured 2026-09-30 over MCP (Debug build, port 4010) on a copy of the hba-lib golden `dotnet-spanned.hba` + `.hbap1` (50 entries, `get_state` `spanned:true`, part size 1 MiB):\n- `save_archive` after `set_entry_text` on `bin/noise.bin`: `{\"ok\":false,\"error\":\"Save failed: part size 1048576 is too small to hold the archive directory\"}`.\n- same reply for `save_archive` with `recompress:true` on the clean archive, a plain `save_archive` on the clean archive, and after `add_file`.\n- the files on disk were unchanged and no `.tmp` remained (clean failure, no data loss).\n- Control: the real minimaps set (5 files, ~99 MB parts) saves fine: 2.9 s, `entries:188`, 5 files, all sizes and sha256 match disk, reload verifies.\n\nNot known: whether the split dialog lets a user pick 1 MB parts (the same failure would follow), and whether hba-lib intends 1 MiB parts to be savable. The message names a byte count and not the cause (the part size is the archive's own, not the Settings value of 99 MB).\n\n**Done when:** either a spanned archive with a 1 MiB part size saves (the Workbench raises the cap to the smallest workable size, or Hba.Core accepts it), or the save refuses with a message that names the part size and says how to fix it (re-split), and `test` verifies on the golden spanned copy.\n\nSource: test run 2026-09-30, WB-0014 verification (F), scratch deleted.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }

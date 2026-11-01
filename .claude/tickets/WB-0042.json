@@ -1,24 +1,26 @@
 {
   "id": "WB-0042",
   "summary": "Use hba-lib's PeekHeader and VerifyKey instead of the hand-rolled header read and wrong-key probe",
-  "status": "open",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "ui",
-  "target_patch": "backlog",
+  "target_patch": "wb-20",
   "tags": [
     17,
     2
   ],
   "author": "pm",
   "created": "2026-10-31T22:47:21Z",
-  "updated": "2026-10-31T22:50:35Z",
+  "updated": "2026-11-01T00:58:21Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [],
     "tickets": [
       "WB-0028",
       "WB-0037"
     ]
   },
-  "body": "hba-lib delivered `Archive.PeekHeader(path) -> HeaderInfo(IsArchive, Encrypted, HasDictionary, AnyEntryEncrypted, VersionMinor)` (HBA-0055, hba-lib commit f375c0a, 2026-10-31): reads only the 128-byte header, no key, no trailer; a hint only, Open stays authoritative. hba-lib also reports HBA-0054 in progress: `Archive.VerifyKey()` trial-decrypts up to 3 of the smallest encrypted entries and throws `WrongKeyException` (derives from `InvalidDataException`) if all fail - the same check as our interim probe.\n\nAsk (ui):\n1. Replace `HeaderSaysEncrypted` (src/Hba.Workbench/MainWindow.axaml.cs, reads the encryption flag at header offset 24 by hand) with `Archive.PeekHeader(path).Encrypted` (or `AnyEntryEncrypted`, whichever matches today's meaning; say which and why).\n2. Once hba-lib reports HBA-0054's commit: replace the interim wrong-key probe in the open path with `Archive.VerifyKey()` / `WrongKeyException`, keeping today's messages (\"Wrong key for <name>: ...\" vs a damaged entry) and the `LoadOutcome` contract.\n\n**Done when:** both swaps land, the hand-rolled header read and the interim probe are gone, and `test` re-verifies the encrypted open matrix (no key / wrong key / right key / damaged entry) over MCP. Part 2 waits on hba-lib HBA-0054.\n\n**Correction from hba-lib, 2026-10-31:** `WrongKeyException` derives from `IOException` (not `InvalidDataException`, which is sealed in .NET 8), is modelled on `CorruptEntriesException` and carries `ArchivePath`. Only `Archive.VerifyKey()` throws it: catch it by type around that call. Entry reads still throw `InvalidDataException`.\n"
+  "body": "hba-lib delivered `Archive.PeekHeader(path) -> HeaderInfo(IsArchive, Encrypted, HasDictionary, AnyEntryEncrypted, VersionMinor)` (HBA-0055, hba-lib commit f375c0a, 2026-10-31): reads only the 128-byte header, no key, no trailer; a hint only, Open stays authoritative. hba-lib also reports HBA-0054 in progress: `Archive.VerifyKey()` trial-decrypts up to 3 of the smallest encrypted entries and throws `WrongKeyException` (derives from `InvalidDataException`) if all fail - the same check as our interim probe.\n\nAsk (ui):\n1. Replace `HeaderSaysEncrypted` (src/Hba.Workbench/MainWindow.axaml.cs, reads the encryption flag at header offset 24 by hand) with `Archive.PeekHeader(path).Encrypted` (or `AnyEntryEncrypted`, whichever matches today's meaning; say which and why).\n2. Once hba-lib reports HBA-0054's commit: replace the interim wrong-key probe in the open path with `Archive.VerifyKey()` / `WrongKeyException`, keeping today's messages (\"Wrong key for <name>: ...\" vs a damaged entry) and the `LoadOutcome` contract.\n\n**Done when:** both swaps land, the hand-rolled header read and the interim probe are gone, and `test` re-verifies the encrypted open matrix (no key / wrong key / right key / damaged entry) over MCP. Part 2 waits on hba-lib HBA-0054.\n\n**Correction from hba-lib, 2026-10-31:** `WrongKeyException` derives from `IOException` (not `InvalidDataException`, which is sealed in .NET 8), is modelled on `CorruptEntriesException` and carries `ArchivePath`. Only `Archive.VerifyKey()` throws it: catch it by type around that call. Entry reads still throw `InvalidDataException`.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }

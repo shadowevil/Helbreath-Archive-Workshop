@@ -1,0 +1,24 @@
+{
+  "id": "WB-0049",
+  "summary": "Path-only tools hit the first open archive when several archives share a path; list_entries without archive lists one archive",
+  "status": "in_review",
+  "severity": "low",
+  "owner_area": "automation",
+  "target_patch": "wb-20",
+  "tags": [
+    11
+  ],
+  "author": "test",
+  "created": "2026-11-01T00:06:37Z",
+  "updated": "2026-11-01T00:58:22Z",
+  "links": {
+    "commits": [
+      "95844e2"
+    ],
+    "files": [],
+    "tickets": [
+      "WB-0044"
+    ]
+  },
+  "body": "Found by WB-0044 (multi-archive runs, Debug build of master 741166f).\n\n**Measured.** With 10 archives open that all contain the same entry paths (`top012/sub005/file00000.txt` in each), `set_entry_text {path, text}` (no `archive` argument) edited the FIRST opened archive (`a001.hba`), not the active/last one. The next `quit` then refused with `refusing to quit: unsaved changes in a001.hba`, and the archive I had called `save_archive` on (the last) was clean. `select_entry`, `set_entry_text`, `get_entry`, `rename_entry`, `delete_entry`, `replace_entry` take only a `path`, so with several archives open and overlapping paths (typical for two copies of the same game data) an agent cannot say which archive it means. `list_entries` and `save_archive` do take `archive`.\n\nAlso measured in the same runs: `list_entries` with no `archive` returns only one archive's entries (2,500 of 25,000 total with 10 archives open; 1,000 of 25,000 with 25 open), while the tool table says \"All entries\".\n\n**Done when:** the path-taking tools accept an optional `archive` (path or base name) and say in their error or reply which archive was hit when the path exists in more than one; `list_entries` without `archive` is documented (or changed) to say which archive it lists. Verified with 2 open archives holding the same path.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
+}

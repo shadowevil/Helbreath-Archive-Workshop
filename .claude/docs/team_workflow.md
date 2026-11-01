@@ -28,7 +28,7 @@ two differ, this file wins. Machine-wide rules (dispatching, review, git, safety
 | --- | --- | --- |
 | Project manager | the main session | docs, `.claude/**` (except ticket writes below), `src/tools/**`, `Workshop.sln`, `src/Hba.Workbench/Hba.Workbench.csproj`, `src/Hba.Workbench/Properties/**`, `.gitignore`, `README.md`, both changelogs |
 | UI | `ui` | `src/Hba.Workbench/**` except the automation files and the PM's files above |
-| Automation | `automation` | `src/Hba.Workbench/Integration/**`, `src/Hba.Workbench/Automation/**`, `src/Hba.Workbench/MainWindow.Automation.cs`, `hba-workbench-mcp.md` |
+| Automation | `automation` | `src/Hba.Workbench/Integration/**`, `src/Hba.Workbench/Automation/**`, `src/Hba.Workbench/MainWindow.Automation.cs`, `hba-workbench-mcp.md` and its sidecars `hba-workbench-mcp/` |
 | Review | `review` | nothing. Read-only: it reports findings on a diff and edits nothing |
 | Test | `test` | nothing in `src/`. Writes only `.claude/scratch/test/<task>/`, plus new tickets |
 

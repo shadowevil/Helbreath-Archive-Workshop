@@ -1,0 +1,25 @@
+{
+  "id": "WB-0046",
+  "summary": "extract_all freezes the app for its whole run (19 s at 25k entries, 183 s at 250k, over 300 s at 500k)",
+  "status": "in_review",
+  "severity": "medium",
+  "owner_area": "automation",
+  "target_patch": "wb-20",
+  "tags": [
+    12,
+    11
+  ],
+  "author": "test",
+  "created": "2026-11-01T00:06:36Z",
+  "updated": "2026-11-01T00:58:21Z",
+  "links": {
+    "commits": [
+      "95844e2"
+    ],
+    "files": [],
+    "tickets": [
+      "WB-0044"
+    ]
+  },
+  "body": "Found by WB-0044 (Debug build of master 741166f, port 4010).\n\n**Measured.** `extract_all` blocks the app for its whole duration: a concurrent `get_state` (own connection) answered only when the extract finished, and it is linear at about 0.7 ms per small entry (40-byte payloads, nested 50x50xN folders; file count matched the entry count every time):\n\n| entries | extract_all | worst concurrent get_state |\n| --- | --- | --- |\n| 25,000 (3 runs) | 17.5 / 18.9 / 19.4 s | 17.5 / 18.9 / 19.4 s |\n| 50,000 (3 runs) | 33.5 / 35.2 / 41.8 s | same as extract |\n| 100,000 | 70.9 s | 70.8 s |\n| 250,000 | 182.8 s | 182.8 s |\n| 500,000 | no reply within the 300 s client timeout (`TimeoutError: timed out`) | the next call, `close_archive`, also timed out at 300 s while the extract ran on |\n\nWhile it runs the Workbench is unresponsive to MCP tool calls that touch the UI thread (`ping` still answers), so a 25,000-entry extract freezes the app for about 19 s; the user's ~25,000 total is reached with a single call. Whether the cost is the UI thread, per-file I/O (antivirus on 25k new files is a candidate), or both is unverified.\n\n**Done when:** `extract_all` runs off the UI thread with the app (get_state, select_entry) staying responsive (worst get_state under 1 s during a 50,000-entry extract), and its time per entry is measured again: a goal of 25,000 entries in under 5 s, or the remaining cost explained. A long extract should either report progress or return a job that can be polled so a 250k+ archive does not hit a 300 s client timeout.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
+}

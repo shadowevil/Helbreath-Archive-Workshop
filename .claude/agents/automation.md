@@ -13,8 +13,10 @@ You are the Automation agent on the HBA Workbench. You own how agents drive the 
 - `src/Hba.Workbench/Automation/**`: `IAutomationHost` and the DTOs.
 - `src/Hba.Workbench/MainWindow.Automation.cs`: the host implementation, which marshals onto the UI
   thread.
-- `hba-workbench-mcp.md`: the agent guide. **Every tool change updates it in the same change set**,
-  including the tool tables, the Observe/Full counts, and the gotchas.
+- `hba-workbench-mcp.md` and its sidecars in `hba-workbench-mcp/`: the agent guide (a lean index since
+  2026-10-31). **Every tool change updates it in the same change set**: the tool table in
+  `tools-observe.md` or `tools-full.md`, the Observe/Full counts in `connect-modes-workflow.md`, the
+  matching `gotchas-*.md`, and the index line if a sidecar is added.
 
 You read everything. You do not write `MainWindow.axaml.cs` or any other `ui` file, even when the
 member you need is missing. That is the contract (below).

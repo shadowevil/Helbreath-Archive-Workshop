@@ -29,6 +29,11 @@ public sealed record ToolResult(IReadOnlyList<object> Content, bool IsError = fa
     public static ToolResult Err(string message) =>
         new(new object[] { new { type = "text", text = JsonSerializer.Serialize(new { ok = false, error = message }, JsonOpts.Pretty) } }, true);
 
+    // An error with extra named fields beside ok/error (e.g. open_archive's pendingSaveFiles).
+    public static ToolResult ErrWith(string message, string extraName, object extraValue) =>
+        new(new object[] { new { type = "text", text = JsonSerializer.Serialize(
+            new Dictionary<string, object> { ["ok"] = false, ["error"] = message, [extraName] = extraValue }, JsonOpts.Pretty) } }, true);
+
     // A refused save: still {ok:false, error} with isError, plus the entries the library named as
     // corrupt as structured data, so a caller never has to parse them out of the prose.
     public static ToolResult ErrCorruptEntries(string message, IReadOnlyList<CorruptEntry> corruptEntries) =>

@@ -41,14 +41,23 @@ public partial class MainWindow
     // by the context menu and the auto_rectangle automation tool. Returns (ok, message).
     private (bool Ok, string Msg) ApplyAutoRectangle(Entry entry, OpenArchive owner)
     {
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
         if (entry.Type is not (EntryType.Image or EntryType.Spritesheet) || !IsExtractableImage(entry, out int w, out int h))
         {
             return (false, "Auto rectangle needs an image entry with viewable pixels.");
         }
 
+        if (!TryReadPayload(entry, out byte[] raw, out string readError))
+        {
+            return (false, readError);
+        }
+
         PushUndoFor(entry, false);
         // Skip pixels already covered by existing frames so re-running only finds NEW regions.
-        var frames = SheetMath.DetectRectangles(entry.Raw, w, h, entry.Sheet?.Frames);
+        var frames = SheetMath.DetectRectangles(raw, w, h, entry.Sheet?.Frames);
 
         if (entry.Type == EntryType.Image)
         {
@@ -90,6 +99,10 @@ public partial class MainWindow
     // tool. Returns (ok, message).
     private (bool Ok, string Msg) ApplyCenterAllPivots(Entry entry, OpenArchive owner)
     {
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
         if (entry is not { Type: EntryType.Spritesheet, Sheet: { } sheet })
         {
             return (false, "Center pivot needs a spritesheet entry.");
@@ -124,6 +137,10 @@ public partial class MainWindow
         string anchor, double fromY, double toY, string horizontal, int? constantX,
         double? fromX, double? toX, string easing)
     {
+        if (ExtractBusy(owner) is { } busy)
+        {
+            return (false, busy);
+        }
         if (entry is not { Type: EntryType.Spritesheet, Sheet: { } sheet })
         {
             return (false, "distribute_pivots needs a spritesheet entry.");

@@ -30,6 +30,39 @@ public partial class MainWindow
         return width > 0 && height > 0 && (long)entry.RawSize == (long)width * height * 4;
     }
 
+    // The refusal for an edit, close or reload of an archive that automation's extract_all is reading
+    // (OpenArchive.Extracting), also left in the status bar; null when it may go ahead. Checked by
+    // every UI edit path right before it mutates (after any dialog), and by the shared cores.
+    private string? ExtractBusy(OpenArchive? owner)
+    {
+        if (owner is not { Extracting: true })
+        {
+            return null;
+        }
+        string message = $"{owner.BaseName} is being extracted; retry when it finishes.";
+        StatusText.Text = message;
+        return message;
+    }
+
+    // Reads an entry's payload for an edit that needs its pixels. An entry that cannot be read (corrupt
+    // on disk, or its archive closed) gives false and a message for the status bar / tool reply, never
+    // an exception out of a menu handler (WB-0020).
+    private static bool TryReadPayload(Entry entry, out byte[] raw, out string error)
+    {
+        try
+        {
+            raw = entry.Raw;
+            error = "";
+            return true;
+        }
+        catch (System.Exception ex)
+        {
+            raw = System.Array.Empty<byte>();
+            error = $"{entry.Path} could not be read: {ex.Message}";
+            return false;
+        }
+    }
+
     private async void ExtractEntry(TreeNode node)
     {
         if (node.Entry is not { } entry)
@@ -174,14 +207,30 @@ public partial class MainWindow
         string parent = slash >= 0 ? old.Substring(0, slash) : "";
         string current = slash >= 0 ? old.Substring(slash + 1) : old;
         string? name = await InputDialog.Show(this, "Rename", "New name:", current);
-        if (string.IsNullOrWhiteSpace(name) || name == current)
+        if (name is null || name == current)
+        {
+            return; // cancelled, or unchanged
+        }
+        string newPath = parent.Length == 0 ? name : parent + "/" + name;
+        // The same rules as rename_entry (WB-0053): refused, not normalised.
+        if ((EntryPathRules.CheckNewName(name, "New name") ?? EntryPathRules.CheckNewName(newPath, "New path")) is { } bad)
+        {
+            StatusText.Text = $"Rename refused: {bad}";
+            return;
+        }
+        if (ExtractBusy(owner) is not null)
         {
             return;
         }
-        string newPath = parent.Length == 0 ? name : parent + "/" + name;
         try
         {
             owner.Archive.Move(old, newPath);
+        }
+        catch (System.ArgumentException ex)
+        {
+            // Hba.Core's strict entry-path rules (spec sect. 6); Move checks every target before it renames any.
+            StatusText.Text = $"Rename refused: {ex.Message}";
+            return;
         }
         catch (System.Exception ex)
         {
@@ -201,6 +250,10 @@ public partial class MainWindow
             ? $"\"{node.FullPath}\""
             : $"folder \"{node.FullPath}\" and everything under it";
         if (!await ConfirmDialog.Ask(this, "Delete", $"Delete {what}?", "Delete"))
+        {
+            return;
+        }
+        if (ExtractBusy(owner) is not null)
         {
             return;
         }
@@ -290,16 +343,43 @@ public partial class MainWindow
             : System.IO.Path.GetFileName(local);
         string suggested = prefix.Length == 0 ? baseName : prefix + "/" + baseName;
         string? target = await InputDialog.Show(this, "Add file", "Entry path in archive:", suggested);
-        if (string.IsNullOrWhiteSpace(target))
+        if (target is null)
         {
+            return; // cancelled
+        }
+        // The same rules as add_file (WB-0053): refused, not normalised.
+        if (EntryPathRules.CheckNewName(target, "Entry path") is { } bad)
+        {
+            StatusText.Text = $"Add file refused: {bad}";
             return;
         }
         entry.Path = NamePathFor(target, entry.Type);
+        // The path the archive will store (an image loses its extension) must pass too, before anything is removed.
+        if (EntryPathRules.CheckNewName(entry.Path, "Entry path") is { } badStored)
+        {
+            StatusText.Text = entry.Path != target
+                ? $"Add file refused: stored as \"{entry.Path}\" (image extension dropped): {badStored}"
+                : $"Add file refused: {badStored}";
+            return;
+        }
+        if (ExtractBusy(owner) is not null)
+        {
+            return;
+        }
         if (owner.Archive.Contains(entry.Path))
         {
             owner.Archive.Remove(entry.Path);
         }
-        owner.Archive.Add(entry);
+        try
+        {
+            owner.Archive.Add(entry);
+        }
+        catch (System.ArgumentException ex)
+        {
+            // Last line of defence: Hba.Core refused the path (spec sect. 6) despite the check above.
+            StatusText.Text = $"Add file refused: {ex.Message}";
+            return;
+        }
         AfterStructuralEdit(owner);
         StatusText.Text = entry.Type == EntryType.Image
             ? $"Added {entry.Path} (image {entry.Image!.Width}x{entry.Image.Height})"
@@ -316,13 +396,15 @@ public partial class MainWindow
         }
         string prefix = node.IsArchiveRoot ? "" : node.FullPath;
         string? name = await InputDialog.Show(this, "New Folder", "Folder name:", "new_folder");
-        if (string.IsNullOrWhiteSpace(name))
+        if (name is null)
         {
-            return;
+            return; // cancelled
         }
-        name = name.Trim().Trim('/');
-        if (name.Length == 0)
+        string full = prefix.Length == 0 ? name : prefix + "/" + name;
+        // The entry-path rules (WB-0053), on the name as typed: refused, not trimmed into shape.
+        if ((EntryPathRules.CheckNewName(name, "Folder name") ?? EntryPathRules.CheckNewName(full, "Folder path")) is { } bad)
         {
+            StatusText.Text = $"New folder refused: {bad}";
             return;
         }
         if (node.Children.Any(c => c.IsFolder && !c.IsManifest && c.Name == name))
@@ -330,7 +412,10 @@ public partial class MainWindow
             StatusText.Text = "A folder with that name already exists.";
             return;
         }
-        string full = prefix.Length == 0 ? name : prefix + "/" + name;
+        if (ExtractBusy(owner) is not null)
+        {
+            return;
+        }
         node.Children.Add(new TreeNode { Name = name, FullPath = full, Owner = owner });
         node.IsExpanded = true;
         StatusText.Text = $"Created folder {full}  (add a file to keep it)";
@@ -353,37 +438,48 @@ public partial class MainWindow
         {
             return;
         }
+        // Read and decode first: nothing is changed (or pushed for undo) unless the new content is good.
+        byte[] newRaw;
+        int w = 0, h = 0;
+        bool pixels = entry.Type is EntryType.Image or EntryType.Spritesheet;
         try
         {
             byte[] bytes = await System.IO.File.ReadAllBytesAsync(files[0].Path.LocalPath);
-            if (entry.Type is EntryType.Image or EntryType.Spritesheet)
+            if (pixels)
             {
-                var (rgba, w, h) = BitmapUtil.DecodeRgba(bytes);
-                entry.Raw = rgba;
-                if (entry.Type == EntryType.Spritesheet)
-                {
-                    entry.Sheet ??= new SpritesheetMeta();
-                    entry.Sheet.SheetW = (ushort)w;
-                    entry.Sheet.SheetH = (ushort)h;
-                }
-                else
-                {
-                    entry.Image ??= new ImageMeta();
-                    entry.Image.Width = (ushort)w;
-                    entry.Image.Height = (ushort)h;
-                }
+                (newRaw, w, h) = BitmapUtil.DecodeRgba(bytes);
             }
             else
             {
-                entry.Raw = bytes;
+                newRaw = bytes;
             }
-            entry.ContentHash = Hba.Core.Hashing.HashContent(entry.Raw);
         }
         catch (System.Exception ex)
         {
             StatusText.Text = $"Replace failed: {ex.Message}";
             return;
         }
+        if (ExtractBusy(owner) is not null)
+        {
+            return;
+        }
+        // Undoable: the snapshot carries the payload being replaced. An entry that cannot be read
+        // (the usual reason to replace it) gets a metadata-only step, which undo then refuses.
+        PushUndoFor(entry, false, TryReadPayload(entry, out byte[] before, out _) ? before : null);
+        entry.Raw = newRaw;
+        if (pixels)
+        {
+            // The logical size follows the new atlas size, per axis (WB-0026).
+            if (entry.Type == EntryType.Spritesheet)
+            {
+                LogicalSize.Resize(entry.Sheet ??= new SpritesheetMeta(), w, h);
+            }
+            else
+            {
+                LogicalSize.Resize(entry.Image ??= new ImageMeta(), w, h);
+            }
+        }
+        entry.ContentHash = Hba.Core.Hashing.HashContent(entry.Raw);
         MarkDirty(owner);
         ShowEntry(entry, owner); // refresh the viewer with the new content
         StatusText.Text = $"Replaced {entry.Path}";

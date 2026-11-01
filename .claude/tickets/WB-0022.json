@@ -1,10 +1,10 @@
 {
   "id": "WB-0022",
   "summary": "Tool handler exceptions return bare 'error: ...' prose instead of {ok:false,error} JSON (center_pivot etc. on an unreadable sheet)",
-  "status": "open",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "automation",
-  "target_patch": "next",
+  "target_patch": "wb-20",
   "tags": [
     11,
     5,
@@ -12,9 +12,11 @@
   ],
   "author": "test",
   "created": "2026-10-01T04:30:11Z",
-  "updated": "2026-10-01T04:30:11Z",
+  "updated": "2026-11-01T00:58:20Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [
       "hba-workbench-mcp.md"
     ],
@@ -23,5 +25,5 @@
       "WB-0017"
     ]
   },
-  "body": "Tool handlers that throw return bare prose with `isError`, not the documented `{\"ok\":false,\"error\":string}` JSON. `hba-workbench-mcp.md` sect. 3 promises \"every failure is `{ok:false,error}` ... Errors are never bare prose\", so a client with one JSON parser breaks on these.\n\nMeasured 2026-09-30 over MCP (Debug build, port 4010) on a copy of effects.hba with 6 bytes flipped inside `sprites/effects/glow_blue` (a spritesheet; the archive opened fine, the entry fails its content hash). With that entry selected, the raw `tools/call` reply for each of `center_pivot`, `center_all_pivots` (path), `distribute_pivots` (path), `delete_all_frames` (path), `move_frame` (path) and `auto_rectangle` (path) is exactly:\n\n`{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"error: content hash mismatch for 'sprites/effects/glow_blue' (stale or corrupt data)\"}],\"isError\":true}}`\n\nThe text is not JSON. In the same session `extract_frame` and `extract_entry` on the same entry return the correct shape (`{\"ok\":false,\"error\":\"extract failed: content hash mismatch ...\"}`), and `get_frames` / `get_entry` on a bad path do too. So the exception-to-text catch is a generic fallback in the tool dispatcher (an `error: <message>` string), not those tools' own error returns. The app survived every call (get_state and ping answered afterwards), consistent with WB-0020 for the MCP path.\n\nNot known: which other exceptions reach the same fallback (any tool whose host method throws), and whether the `error: ` prefix is deliberate.\n\n**Done when:** a tool whose host method throws returns `{\"ok\":false,\"error\":\"<message>\"}` with `isError`; re-run the six calls above on a corrupted sheet and parse each reply as JSON.\n\nSource: test run 2026-09-30, WB-0014/0017/0018 verification, scratch scripts deleted.\n"
+  "body": "Tool handlers that throw return bare prose with `isError`, not the documented `{\"ok\":false,\"error\":string}` JSON. `hba-workbench-mcp.md` sect. 3 promises \"every failure is `{ok:false,error}` ... Errors are never bare prose\", so a client with one JSON parser breaks on these.\n\nMeasured 2026-09-30 over MCP (Debug build, port 4010) on a copy of effects.hba with 6 bytes flipped inside `sprites/effects/glow_blue` (a spritesheet; the archive opened fine, the entry fails its content hash). With that entry selected, the raw `tools/call` reply for each of `center_pivot`, `center_all_pivots` (path), `distribute_pivots` (path), `delete_all_frames` (path), `move_frame` (path) and `auto_rectangle` (path) is exactly:\n\n`{\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"error: content hash mismatch for 'sprites/effects/glow_blue' (stale or corrupt data)\"}],\"isError\":true}}`\n\nThe text is not JSON. In the same session `extract_frame` and `extract_entry` on the same entry return the correct shape (`{\"ok\":false,\"error\":\"extract failed: content hash mismatch ...\"}`), and `get_frames` / `get_entry` on a bad path do too. So the exception-to-text catch is a generic fallback in the tool dispatcher (an `error: <message>` string), not those tools' own error returns. The app survived every call (get_state and ping answered afterwards), consistent with WB-0020 for the MCP path.\n\nNot known: which other exceptions reach the same fallback (any tool whose host method throws), and whether the `error: ` prefix is deliberate.\n\n**Done when:** a tool whose host method throws returns `{\"ok\":false,\"error\":\"<message>\"}` with `isError`; re-run the six calls above on a corrupted sheet and parse each reply as JSON.\n\nSource: test run 2026-09-30, WB-0014/0017/0018 verification, scratch scripts deleted.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }

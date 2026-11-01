@@ -28,7 +28,7 @@ the binding version for this repo is **this file plus [.claude/docs/team_workflo
 | --- | --- | --- |
 | PM (the main session) | docs, `CLAUDE.md`, `.claude/**` (tickets: see below), `src/tools/**`, `Workshop.sln`, `Hba.Workbench.csproj`, publish profile, `.gitignore`, `README.md`, changelogs | talks to the user, backs up, builds, commits |
 | `ui` | `src/Hba.Workbench/**` except automation's files and the csproj/publish profile | views, dialogs, canvas, animation, `MainWindow.axaml(.cs)`, assets |
-| `automation` | `src/Hba.Workbench/Integration/**`, `Automation/**`, `MainWindow.Automation.cs`, `hba-workbench-mcp.md` | the MCP server and the tool surface |
+| `automation` | `src/Hba.Workbench/Integration/**`, `Automation/**`, `MainWindow.Automation.cs`, `hba-workbench-mcp.md` + `hba-workbench-mcp/` | the MCP server and the tool surface |
 | `review` | nothing (read-only) | reviews each change set's diff before `test` |
 | `test` | nothing in `src/` — only `.claude/scratch/test/`, plus new tickets | the verifier: drives the app over MCP and reports |
 
