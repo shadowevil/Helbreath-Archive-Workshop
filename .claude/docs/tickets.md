@@ -8,7 +8,7 @@ the user can see them. **Chat is still where a finding is reported; the ticket i
 `tickets` project skill (`.claude/skills/tickets/SKILL.md`) is the procedure for reading, filing, updating and
 closing; this doc holds the rules it follows. Where they differ, this doc wins.
 
-Ticket system version: **1.4.2** (Ticket Master's release, taken whole; WB-0057). Our section numbers predate the
+Ticket system version: **1.5.2** (Ticket Master's release, taken whole; WB-0059). Our section numbers predate the
 release template and are ours to keep: its sect. 5a is our sect. 6, its sect. 6 our sect. 7, its sect. 7 our
 sect. 8. The skill names the sections it relies on, and its Settings "Rules doc" row maps each name to our number.
 
@@ -24,15 +24,18 @@ itself: Ticket Master - 8. what is not built
 | `.claude/tickets/config.json` | the per-project settings (below): the CLI and viewer read everything project-specific from it, so the code is the same in every project |
 | `.claude/tickets/tags.json` | the tag store: every tag, numbered, with its name, colour and description (section 3) |
 | `.claude/tickets/tags.json.lock` | present only while `author.py` changes the tag store (section 3); git-ignored |
-| `.claude/tickets/ticket.schema.json` | the JSON Schema every ticket must satisfy - the one spec for the fields |
+| `.claude/tickets/ticket.schema.json` | the JSON Schema every ticket must satisfy - the one spec for the fields. Its `x-project-owned` list names the values that are ours (the id patterns and the four enums), which an update keeps |
+| `.claude/tickets/README.md` | the agents README: what changed for agents, per release, and `ACTION` lines for this copy; rewritten by the viewer's one-click update (section 4), first written by `tickets.py readme`. Read it when the CLI says `tickets: store updated to ...` |
 | `src/tools/tickets/tickets.py` | the CLI: the only way tickets are created and edited |
 | `src/tools/tickets/author.py` | the authoring tool for agents: the tag store, the tag groups, drafts and new tickets (section 3). It writes through `tickets.py` |
 | `src/tools/tickets/serve.py` | the read-only viewer service (section 4) |
 | `src/tools/tickets/{index.html,app.js,style.css,manifest.webmanifest,icons/}` | the viewer page; no build step. `index.html` and `manifest.webmanifest` are templates `serve.py` fills from `config.json`; never hand-edit them |
 | `src/tools/tickets/make_icons.py` | bakes the three icons from `icon_text` on `icon_color` (stdlib only) |
+| `src/tools/tickets/VERSION` | the release this copy is at |
+| `src/tools/tickets/{updater.py,updater_helper.py,schema_merge.py}` | the viewer's one-click update (section 4) and its schema merge |
 | `src/tools/tickets/lib/marked/`, `src/tools/tickets/lib/dompurify/` | the vendored markdown renderer and sanitiser the page loads, each with its `LICENSE` and `refresh.md`; `lib/README.md` is our own note on them |
 | `.claude/hooks/tickets/` | the optional ticket-system hooks (section 7); **not installed** here. Our own project hooks live in `.claude/hooks/` (`RULES.md`) |
-| `build/tickets/` | the viewer's pid file and log; machine-local, git-ignored |
+| `build/tickets/` | the viewer's pid file and log, the updater's work area, backup and status (`update/`), and the staged skill, hooks and rules doc (`staged/<version>/`); machine-local, git-ignored |
 
 **`config.json` keys.** Unknown keys are ignored. Ours pins the values the 1.0.0 code hard-wired, so nothing
 visible changed in the upgrade:
@@ -52,6 +55,7 @@ visible changed in the upgrade:
 | `tool_dir` | absent (the tool folder, relative to the repo root; the optional hooks guard it and Ticket Master's `release.py identify` compares it) | the hooks: `tools/tickets`, then `src/tools/tickets`; `identify`: `src/tools/tickets`, then `tools/tickets` |
 | `tag_groups` | absent: we set no groups (the tags every ticket must carry, as a list of `{"name", "tags": [tag names], "min", "max"}`; section 3) | no groups |
 | `page_title` | absent (1.4.0; the viewer's page title and heading, any string, used as written; an empty string falls back to `<store_name> Tickets`; a non-string stops the CLI and the viewer with an error naming the key) | `store_name` + ` Tickets` |
+| `update_source` | `C:\Users\ShadowEvil\source\master-ticket-site\ticket-system` (1.5.0; the maintainer's `ticket-system/` folder on this PC, for the viewer's one-click update, section 4; a non-string stops the viewer with an error naming the key) | updates off: no badge |
 
 Files are UTF-8, pretty-printed (2 spaces), LF, in a fixed field order - the CLI writes them that way, so
 every ticket diffs alike. They are tracked in git like any doc.
@@ -269,13 +273,28 @@ python src/tools/tickets/serve.py --foreground     run in this console, Ctrl+C t
   process has taken, is cleared.
 - **First LAN start: Windows asks once to let python.exe through the firewall. Choose Private networks only.**
   Never change firewall settings from a script or agent. Tests run without `--all-interfaces`, so no prompt appears.
-- **Read-only.** GET only (everything else is 405). The whole site is a fixed route table: `/`, the page files,
+- **Read-only for ticket data.** GET only (everything else is 405), but for the one update request below. The whole site is a fixed route table: `/`, the page files,
   the three icons, `/lib/marked.min.js`, `/lib/purify.min.js` (served from `src/tools/tickets/lib/`),
   `/api/tickets` (every ticket, the tag store keyed by id, its `tag_format`, the `tag_groups` and any `problems`,
   read fresh from disk per request, `Cache-Control: no-store`),
-  `/api/events` (the live stream below) and `/api/health`. Anything else is 404 - no directory listing and no
-  path traversal (a path is matched exactly, never joined). It sends a Content-Security-Policy allowing scripts
-  only from itself. Ticket bodies are sanitised to HTML only: scripts, SVG and MathML are stripped.
+  `/api/events` (the live stream below), `/api/health`, `/api/update` and `/api/update/status`. Anything else is
+  404 - no directory listing and no path traversal (a path is matched exactly, never joined). It sends a
+  Content-Security-Policy allowing scripts only from itself, and never a CORS header. Ticket bodies are sanitised to HTML only: scripts, SVG and MathML are stripped.
+- **The one-click update** (1.5.0; the source's `docs/upgrading/self-update.md`). With `update_source` set, the
+  page shows a badge, "Update x.y.z", when a newer release is tagged there; a click shows its changelog and asks
+  to confirm. The update exports the release from its tag, checks every file against its manifest, merges the
+  schema (our `x-project-owned` values kept; a local edit elsewhere stops it), backs up, replaces the tool
+  files and the schema, runs `validate` and restarts the viewer (keeping `--all-interfaces`); any failure puts
+  the backup back. The skill, the hooks and this doc are only staged in `build/tickets/staged/<version>/` for
+  review, and nothing is committed: the PM reviews and commits. The one POST, `/api/update/apply`, is accepted
+  only from this PC, with `Host` and `Origin` naming `127.0.0.1:18490`, `localhost:18490` or
+  `[::1]:18490` and the page's token (made at start, memory only, never given to a LAN client); anything else
+  is 403. Without `update_source` there is no badge and the POST is always 403. Any local process can read the
+  token, so "no agent applies it" (section 7) is our rule, not a technical barrier. The ticket data stays
+  read-only: the page cannot edit a ticket. A `serve.py` start after an update that was cut off part-way puts
+  the backup back first.
+- **After an update the viewer restarts detached**, without `--foreground`, so the session's background viewer
+  task ends. Run `serve.py --stop`, then restart it as the background task above (with `--all-interfaces`).
 - **Live updates**: `/api/events` is a server-sent-events stream. Each open page's stream checks the ticket
   folder every second (a digest of file names, sizes and mtimes) and pushes a `tickets` event on connect and
   on every change; the page reloads when the version differs from the one it holds. The refresh icon turns
@@ -416,6 +435,9 @@ This is the release template's sect. 6, "The ticket system itself".
 >
 > "Our ticket system is still ours. The ticket master is just the maintainer of the source code and versioning
 > and changes. We just use the board." (user clarification, 2026-09-30)
+>
+> "Yes the viewer is supposed to be read-only - but we are adding a CLI and user interaction option to update
+> without having to broadcast to all agents" (user, 2026-11-01)
 
 **The board is ours.** The tickets, their content and status, and our store configuration all belong to this
 project. That means `config.json`, `tags.json`, the `owner_area` and `author` enums in the schema, the skill's
@@ -432,16 +454,34 @@ the schema format, the `tickets` skill, the rules doc template and the optional 
   confirms in a line and files no ticket. We file no ticket on our board for it either.
 - **No local fork.** We never change our copy of the tool, the skill or the hooks on our own; a copy that
   matches a release outside its Settings rows is what lets `release.py identify` tell which version we run.
+- **Updates arrive by the user's click, not by a broadcast** (1.5.x; the user's 2026-11-01 ruling above). The
+  viewer shows an "Update x.y.z" badge when a newer release is tagged in `update_source` (`config.json`, the source
+  folder above). **The user applies it**, with the one-click update in the viewer, and only from this PC: the page
+  refuses the click from anywhere else (section 4). No agent applies it, even though a local process could, and Ticket Master does not
+  broadcast a release to the sessions. The page stays read-only for ticket data; the one POST it accepts is the
+  update.
+  - The update exports the release from its tag, checks the files against its manifest, merges the schema around
+    our `x-project-owned` values, backs up, swaps the tool files, runs `validate` and restarts the viewer (keeping
+    `--all-interfaces`). It stages **the skill, the hooks and the rules doc** in `build/tickets/staged/<version>/`
+    (git-ignored) and installs none of them, writes `.claude/tickets/README.md` and commits nothing.
+  - **The PM then follows up**: reads `.claude/tickets/README.md` (its `ACTION` lines apply to us only as far as
+    our rules allow), has the staged skill (and the rules doc merge, with our `project:begin`/`end` blocks and our
+    section wording kept) **reviewed by a separate read-only agent before installing it**, puts the skill's Settings
+    rows back and records the new version in them, runs `validate`, commits on a `wb-NN-*` branch through a PR,
+    tells Ticket Master the version we now run, and closes the ticket. Hooks stay uninstalled (below).
+  - A manual upgrade by `docs/UPGRADING.md` is now only for a copy that predates 1.5.0 or has no `update_source`.
 - **Releases and update tickets are filed like any request** (section 6): a new ticket on our board, and a reply
   with the id and path only. Tag them `tooling`, set `--owner project`, and start the summary with
-  `Ticket Master:`. Set the ticket `in_progress` when the upgrade starts.
-- **Applying its update is authorized work**, without a separate go-ahead from the user: taking its new
-  version of the tool, and the skill procedure it maintains, by its `docs/UPGRADING.md`. It follows the usual
-  change set: backup, branch, `validate`, commit, record the version in the skill's Settings, tell Ticket Master
-  the version we now run, and close the ticket on that evidence.
+  `Ticket Master:`. Set the ticket `in_progress` when the follow-up starts.
+- **Applying its update is authorized work**, without a separate go-ahead from the user: the follow-up above, and
+  the manual upgrade where it still applies. It follows the usual change set: backup, branch, `validate`, commit,
+  record the version in the skill's Settings, tell Ticket Master the version we now run, and close the ticket on
+  that evidence.
   - Our configuration is kept: the `WB-` prefix, port 18490, marker `workbench-tickets`, the enums and tags.
-    An update that would overwrite one is applied around it, and the ticket says so.
-  - A change to a skill or a hook still goes through the global review rule (stage, read-only review, install).
+    The update keeps the `x-project-owned` schema values and does not touch `config.json`; an update that would
+    overwrite one of ours is applied around it, and the ticket says so.
+  - A change to a skill or a hook still goes through the global review rule (stage, read-only review, install);
+    the updater's staging is that first step, never the install.
 - **The optional ticket-system hooks** (`.claude/hooks/tickets/`, log-only) are not installed here. Installing
   them is the user's call, and goes through the hook review rule.
 - **Anything else** a Ticket Master request asks for, such as changes to our tickets, our config, or anything
@@ -451,7 +491,7 @@ the schema format, the `tickets` skill, the rules doc template and the optional 
 
 ## 8. What is not built
 
-- No editing from the page - it is view-only.
+- No editing from the page - it is view-only for ticket data. The one write is the user's update click, from this PC only (section 4).
 - No editing of comments, no commenting from the page (comments are written by the CLI), no assignees beyond
   `owner_area`, and no history beyond `git log` of the file.
 - No authentication: anyone on the LAN who can reach port 18490 can read the tickets. Drop `--all-interfaces` on an

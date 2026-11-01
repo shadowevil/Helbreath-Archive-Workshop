@@ -6,5 +6,6 @@
   "viewer_port": 18490,
   "viewer_service": "workbench-tickets",
   "theme_key": "wb-tickets-theme",
-  "server_version": "wb-tickets"
+  "server_version": "wb-tickets",
+  "update_source": "C:\\Users\\ShadowEvil\\source\\master-ticket-site\\ticket-system"
 }
