@@ -1,7 +1,7 @@
 {
   "id": "WB-0059",
   "summary": "Ticket Master: upgrade the ticket system 1.4.2 -> 1.5.2 (one-click updates)",
-  "status": "in_progress",
+  "status": "done",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "next",
@@ -10,9 +10,11 @@
   ],
   "author": "pm",
   "created": "2026-11-01T17:22:49Z",
-  "updated": "2026-11-01T17:22:49Z",
+  "updated": "2026-11-01T17:29:11Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "9e7a03e"
+    ],
     "files": [],
     "tickets": []
   },
