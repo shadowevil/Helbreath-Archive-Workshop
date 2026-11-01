@@ -10,9 +10,11 @@
   ],
   "author": "pm",
   "created": "2026-10-20T21:41:41Z",
-  "updated": "2026-10-20T21:42:52Z",
+  "updated": "2026-11-01T15:41:49Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "70be87b"
+    ],
     "files": [
       "CLAUDE.md",
       ".claude/docs/team_workflow.md"

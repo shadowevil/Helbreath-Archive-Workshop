@@ -11,9 +11,11 @@
   ],
   "author": "ui",
   "created": "2026-10-31T22:25:39Z",
-  "updated": "2026-10-31T22:52:21Z",
+  "updated": "2026-11-01T15:41:51Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "139a599"
+    ],
     "files": [
       "src/Hba.Workbench/MainWindow.axaml.cs"
     ],
