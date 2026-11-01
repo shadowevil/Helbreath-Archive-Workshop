@@ -1,7 +1,7 @@
 {
   "id": "WB-0019",
   "summary": "Save disk proof reads each saved file whole into memory (about 451 MB for minimaps): hash it as a stream",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "ui",
   "target_patch": "wb-20",
@@ -11,9 +11,11 @@
   ],
   "author": "ui",
   "created": "2026-10-01T04:18:32Z",
-  "updated": "2026-10-31T23:52:26Z",
+  "updated": "2026-11-01T00:58:19Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [
       "src/Hba.Workbench/MainWindow.axaml.cs:987"
     ],
@@ -21,5 +23,5 @@
       "WB-0018"
     ]
   },
-  "body": "Found by `ui` on 2026-09-30 while adapting the save path to Hba.Core at hba-lib d323be6 (WB-0014 / WB-0018). Code reading only; nothing measured.\n\n**Finding.** `MainWindow.ReadDiskProof` (`src/Hba.Workbench/MainWindow.axaml.cs:987`) reads every file a save wrote with `File.ReadAllBytes` and hashes the array. Peak memory for the proof is therefore the size of the largest volume: about 451 MB for the single-file minimaps set (derived from the file size, not measured). Upstream's save of that set now peaks at 85-88 MB (upstream's number, not measured here), so the proof read is now the largest allocation of a save by a wide margin. A file over 2 GB cannot be read this way at all (`ReadAllBytes` limit), which turns into the \"saved, but the disk proof could not be read back\" note.\n\n**Ask.** Hash each file through a stream (`SHA256.HashData(Stream)` or an incremental hash over a fixed buffer) and take the size from the stream length. Same proof (bytes re-read from disk after the swap, same SHA-256, still inside the save guard), constant memory.\n\n**Not known.** The real peak, and how long the proof read takes on the 451 MB set. The progress bar sits at 100% during it.\n\n**Done when.** `test` records peak memory for a save of the minimaps set before and after, and the `save_archive` proof (size and sha256 per file) is unchanged for the same bytes.\n"
+  "body": "Found by `ui` on 2026-09-30 while adapting the save path to Hba.Core at hba-lib d323be6 (WB-0014 / WB-0018). Code reading only; nothing measured.\n\n**Finding.** `MainWindow.ReadDiskProof` (`src/Hba.Workbench/MainWindow.axaml.cs:987`) reads every file a save wrote with `File.ReadAllBytes` and hashes the array. Peak memory for the proof is therefore the size of the largest volume: about 451 MB for the single-file minimaps set (derived from the file size, not measured). Upstream's save of that set now peaks at 85-88 MB (upstream's number, not measured here), so the proof read is now the largest allocation of a save by a wide margin. A file over 2 GB cannot be read this way at all (`ReadAllBytes` limit), which turns into the \"saved, but the disk proof could not be read back\" note.\n\n**Ask.** Hash each file through a stream (`SHA256.HashData(Stream)` or an incremental hash over a fixed buffer) and take the size from the stream length. Same proof (bytes re-read from disk after the swap, same SHA-256, still inside the save guard), constant memory.\n\n**Not known.** The real peak, and how long the proof read takes on the 451 MB set. The progress bar sits at 100% during it.\n\n**Done when.** `test` records peak memory for a save of the minimaps set before and after, and the `save_archive` proof (size and sha256 per file) is unchanged for the same bytes.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }

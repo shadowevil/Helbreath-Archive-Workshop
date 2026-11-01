@@ -1,7 +1,7 @@
 {
   "id": "WB-0053",
   "summary": "rename_entry accepts an empty or blank newPath and the save writes that entry to disk",
-  "status": "open",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "automation",
   "target_patch": "wb-20",
@@ -12,13 +12,15 @@
   ],
   "author": "test",
   "created": "2026-11-01T00:50:00Z",
-  "updated": "2026-11-01T00:50:00Z",
+  "updated": "2026-11-01T00:58:22Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [],
     "tickets": [
       "WB-0049"
     ]
   },
-  "body": "`rename_entry` accepts an empty or blank `newPath`, and the save writes an entry with that path to disk.\n\n**Measured** (wb-20-backlog-sweep Debug build, port 4010, copy of effects.hba, 315 entries):\n- `rename_entry {oldPath:\"sprites/effects/pet_sparkle\", newPath:\"\"}` -> `{\"ok\":true,\"message\":\"Renamed 1 entry (sprites/effects/pet_sparkle -> ).\"}`; `list_entries` then shows an entry with `\"path\":\"\"`.\n- `save_archive` -> `{\"ok\":true,... \"entries\":315 ...}`; `reload_archive` -> 315 entries, the entry `\"\"` is still there (it is now on disk).\n- `rename_entry {oldPath:\"sprites/effects/smoke_vortex\", newPath:\"   \"}` -> ok:true; after save + reload the entry `\"   \"` is on disk.\n- `newPath` `/x`, `../x`, `a//b` are refused (`nothing to rename at '...'`), so some validation exists but the message does not say what is wrong with the new path.\n\n**Expected:** an empty/blank new path is refused with `{ok:false,error}` naming the problem (and the same check on the UI rename path, if it shares the code). The refusals for `/x`, `../x`, `a//b` should say the new path is invalid, not \"nothing to rename\".\n\n**Done when:** `rename_entry` with `newPath` of `\"\"` and `\"   \"` returns `ok:false` with an error naming the new path, nothing is renamed or dirtied, and the three existing refusals name the new path as the problem; `test` verifies over MCP.\n"
+  "body": "`rename_entry` accepts an empty or blank `newPath`, and the save writes an entry with that path to disk.\n\n**Measured** (wb-20-backlog-sweep Debug build, port 4010, copy of effects.hba, 315 entries):\n- `rename_entry {oldPath:\"sprites/effects/pet_sparkle\", newPath:\"\"}` -> `{\"ok\":true,\"message\":\"Renamed 1 entry (sprites/effects/pet_sparkle -> ).\"}`; `list_entries` then shows an entry with `\"path\":\"\"`.\n- `save_archive` -> `{\"ok\":true,... \"entries\":315 ...}`; `reload_archive` -> 315 entries, the entry `\"\"` is still there (it is now on disk).\n- `rename_entry {oldPath:\"sprites/effects/smoke_vortex\", newPath:\"   \"}` -> ok:true; after save + reload the entry `\"   \"` is on disk.\n- `newPath` `/x`, `../x`, `a//b` are refused (`nothing to rename at '...'`), so some validation exists but the message does not say what is wrong with the new path.\n\n**Expected:** an empty/blank new path is refused with `{ok:false,error}` naming the problem (and the same check on the UI rename path, if it shares the code). The refusals for `/x`, `../x`, `a//b` should say the new path is invalid, not \"nothing to rename\".\n\n**Done when:** `rename_entry` with `newPath` of `\"\"` and `\"   \"` returns `ok:false` with an error naming the new path, nothing is renamed or dirtied, and the three existing refusals name the new path as the problem; `test` verifies over MCP.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }

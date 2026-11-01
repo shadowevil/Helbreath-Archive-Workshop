@@ -1,7 +1,7 @@
 {
   "id": "WB-0020",
   "summary": "Frame or metadata edit on an unreadable (corrupt) entry throws out of PushUndoFor; undo snapshot also loads the payload",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "ui",
   "target_patch": "wb-20",
@@ -12,9 +12,11 @@
   ],
   "author": "ui",
   "created": "2026-10-01T04:18:32Z",
-  "updated": "2026-10-31T23:52:27Z",
+  "updated": "2026-11-01T00:58:19Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [
       "src/Hba.Workbench/MainWindow.axaml.cs:3118"
     ],
@@ -22,5 +24,5 @@
       "WB-0017"
     ]
   },
-  "body": "Found by `ui` on 2026-09-30 while building WB-0017 against Hba.Core at hba-lib d323be6. Code reading only; not reproduced.\n\n**Finding.** `PushUndoFor` takes a snapshot that reads `e.Raw` (`Snapshot`, `src/Hba.Workbench/MainWindow.axaml.cs:3118`; `PushUndoFor` at `:3132`). With the lazy `Archive.Open`, that read goes to the file and is hash-checked, so for an entry that is corrupt on disk it throws `InvalidDataException`. Every frame or metadata edit starts with `PushUndoFor`: center pivot, distribute pivots, combine, delete frame, delete all frames, move frame, import frame JSON, auto rectangle. From a context menu on a corrupt spritesheet the exception leaves a click handler (some are `async void`), and `Program.cs` installs no global handler, so the app would exit with any unsaved edits. Over MCP the same call fails the tool instead.\n\nSecond effect, same line: a metadata-only edit of an entry that is not on screen (an MCP edit by path) loads the whole payload just to keep a reference for undo, and it stays resident until the next save.\n\n`ShowEntry` was fixed in WB-0017 to survive an unreadable entry; this is the remaining path.\n\n**Ask.** Make the snapshot safe for an unreadable entry (refuse the edit with a status message, or snapshot metadata only when the payload is not resident and restore without touching `Raw`). The second option also removes the needless load, and would stop a frame-only undo from re-assigning `Raw` (which makes the next save encode that entry again instead of copying it).\n\n**Not known.** Whether Avalonia swallows the exception in any of these handlers.\n\n**Done when.** `test` verifies on an archive copy with a deliberately corrupted spritesheet that a pivot edit by path fails cleanly (or succeeds without reading the payload) and the app keeps running; and that a pivot edit, undo, save, reopen round trip still passes.\n"
+  "body": "Found by `ui` on 2026-09-30 while building WB-0017 against Hba.Core at hba-lib d323be6. Code reading only; not reproduced.\n\n**Finding.** `PushUndoFor` takes a snapshot that reads `e.Raw` (`Snapshot`, `src/Hba.Workbench/MainWindow.axaml.cs:3118`; `PushUndoFor` at `:3132`). With the lazy `Archive.Open`, that read goes to the file and is hash-checked, so for an entry that is corrupt on disk it throws `InvalidDataException`. Every frame or metadata edit starts with `PushUndoFor`: center pivot, distribute pivots, combine, delete frame, delete all frames, move frame, import frame JSON, auto rectangle. From a context menu on a corrupt spritesheet the exception leaves a click handler (some are `async void`), and `Program.cs` installs no global handler, so the app would exit with any unsaved edits. Over MCP the same call fails the tool instead.\n\nSecond effect, same line: a metadata-only edit of an entry that is not on screen (an MCP edit by path) loads the whole payload just to keep a reference for undo, and it stays resident until the next save.\n\n`ShowEntry` was fixed in WB-0017 to survive an unreadable entry; this is the remaining path.\n\n**Ask.** Make the snapshot safe for an unreadable entry (refuse the edit with a status message, or snapshot metadata only when the payload is not resident and restore without touching `Raw`). The second option also removes the needless load, and would stop a frame-only undo from re-assigning `Raw` (which makes the next save encode that entry again instead of copying it).\n\n**Not known.** Whether Avalonia swallows the exception in any of these handlers.\n\n**Done when.** `test` verifies on an archive copy with a deliberately corrupted spritesheet that a pivot edit by path fails cleanly (or succeeds without reading the payload) and the app keeps running; and that a pivot edit, undo, save, reopen round trip still passes.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }

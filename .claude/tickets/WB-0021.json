@@ -1,7 +1,7 @@
 {
   "id": "WB-0021",
   "summary": "Pending split-policy or compression-level change is not shown as unsaved",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "ui",
   "target_patch": "wb-20",
@@ -11,9 +11,11 @@
   ],
   "author": "ui",
   "created": "2026-10-01T04:18:32Z",
-  "updated": "2026-11-01T00:08:21Z",
+  "updated": "2026-11-01T00:58:19Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [
       "src/Hba.Workbench/MainWindow.axaml.cs:1157"
     ],
@@ -21,5 +23,5 @@
       "WB-0018"
     ]
   },
-  "body": "Found by `ui` on 2026-09-30 while building WB-0018. Code reading only.\n\n**Finding.** `IsDirty` compares `ComputeStateHash` (paths, types, content hashes, meta) with the hash taken at open or save (`src/Hba.Workbench/MainWindow.axaml.cs:1005`). Two things change what the next save writes without changing that hash:\n- the split policy: `OnSplitSettings` (`:1157`) calls `MarkDirty(owner)` with the comment \"the on-disk layout will change on save\", but `MarkDirty` only shows the star when `IsDirty` is true, and the auto-save tick also checks `IsDirty`, so nothing is shown and nothing is saved;\n- since WB-0018, the Compression level: an archive whose `BaselineLevel` differs from the setting will be recompressed in full by its next save, but it does not show as unsaved, MCP `get_state` reports it clean, and closing it does not prompt.\n\nNeither loses data: the file on disk stays valid, and an explicit Save (Ctrl+S, which saves a clean archive too) applies the change.\n\n**Ask (decision first).** Either show such an archive as having a pending change (a second marker, or fold split policy and `BaselineLevel != level` into the dirty test), or say in the status text that the change applies at the next explicit save. Folding it into `IsDirty` changes dirty-detection semantics and would make auto-save recompress on a level change, so it needs the user's call.\n\n**Done when.** The chosen behaviour is built and `test` verifies it over MCP.\n"
+  "body": "Found by `ui` on 2026-09-30 while building WB-0018. Code reading only.\n\n**Finding.** `IsDirty` compares `ComputeStateHash` (paths, types, content hashes, meta) with the hash taken at open or save (`src/Hba.Workbench/MainWindow.axaml.cs:1005`). Two things change what the next save writes without changing that hash:\n- the split policy: `OnSplitSettings` (`:1157`) calls `MarkDirty(owner)` with the comment \"the on-disk layout will change on save\", but `MarkDirty` only shows the star when `IsDirty` is true, and the auto-save tick also checks `IsDirty`, so nothing is shown and nothing is saved;\n- since WB-0018, the Compression level: an archive whose `BaselineLevel` differs from the setting will be recompressed in full by its next save, but it does not show as unsaved, MCP `get_state` reports it clean, and closing it does not prompt.\n\nNeither loses data: the file on disk stays valid, and an explicit Save (Ctrl+S, which saves a clean archive too) applies the change.\n\n**Ask (decision first).** Either show such an archive as having a pending change (a second marker, or fold split policy and `BaselineLevel != level` into the dirty test), or say in the status text that the change applies at the next explicit save. Folding it into `IsDirty` changes dirty-detection semantics and would make auto-save recompress on a level change, so it needs the user's call.\n\n**Done when.** The chosen behaviour is built and `test` verifies it over MCP.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }

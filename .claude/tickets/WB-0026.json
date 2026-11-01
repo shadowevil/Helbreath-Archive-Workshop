@@ -1,7 +1,7 @@
 {
   "id": "WB-0026",
   "summary": "arrange_frames and replace_entry change a sheet's atlas size but leave its stored logical width/height stale",
-  "status": "in_progress",
+  "status": "in_review",
   "severity": "medium",
   "owner_area": "ui",
   "target_patch": "wb-20",
@@ -13,13 +13,15 @@
   ],
   "author": "pm",
   "created": "2026-10-05T22:06:46Z",
-  "updated": "2026-10-31T23:52:28Z",
+  "updated": "2026-11-01T00:58:20Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [
       "src/Hba.Workbench/MainWindow.axaml.cs"
     ],
     "tickets": []
   },
-  "body": "Requested by Helbreath SDL3 (local_87cdf4e3-b5eb-4eaa-9950-f14d38a60fb7) on 2026-10-05 via cross-session message. Helbreath reference: HB-0328.\n\n**Fault (as reported):** `arrange_frames` and `replace_entry` update a sheet entry's pixel size but leave its stored LOGICAL width/height stale, so the archive records a logical size that disagrees with the atlas.\n\n**Seen** in Helbreath `stage/client/data/tiles.hba`, sprites/objects sheets:\n| sheet | recorded logical | atlas |\n|---|---|---|\n| 03 | 1022x2047 | 2041x4581 |\n| 01 | height 1781 | height 1773 |\n| 02 | height 1868 | height 1772 |\n\n**Expected:** after an arrange or replace that changes the atlas size, the logical size follows it, or there is a way to set it explicitly. Today no tool sets the logical size directly.\n\n**Where (requester's reading, not yet verified by us):** `MainWindow.axaml.cs` `ApplyArrangeResult` (about line 3016) and the replace path (about line 2255) set the size but not the logical size.\n\n**Requester's workaround:** export the frames and pixels, re-add the picture (which takes the atlas size as its logical size), promote it back to a sheet, then re-import the frame table.\n\n**Recreate:**\n1. Open any archive with a sprite sheet.\n2. Run `arrange_frames` with a packing that changes the atlas dimensions, then save.\n3. `hbacli inspect` the entry: the logical size still shows the pre-arrange dimensions.\n\n**Test:** after `arrange_frames` or `replace_entry` changes the atlas size, assert that logical width/height == the atlas width/height (or the explicitly requested value).\n\n**Version seen:** the publish build launched from `hba-workshop/src/Hba.Workbench/bin/publish` on 2026-10-05.\n\nScope note: the fix is likely `ui` (the arrange and replace paths). An explicit set-logical-size tool, if wanted, would be an `automation` contract. Both are to be decided when scheduled.\n\n**Done when:** after `arrange_frames` or `replace_entry` changes the atlas size, the saved entry's logical width/height equal the atlas size (verified over MCP and with `hbacli inspect`), and the Test above is in place.\n"
+  "body": "Requested by Helbreath SDL3 (local_87cdf4e3-b5eb-4eaa-9950-f14d38a60fb7) on 2026-10-05 via cross-session message. Helbreath reference: HB-0328.\n\n**Fault (as reported):** `arrange_frames` and `replace_entry` update a sheet entry's pixel size but leave its stored LOGICAL width/height stale, so the archive records a logical size that disagrees with the atlas.\n\n**Seen** in Helbreath `stage/client/data/tiles.hba`, sprites/objects sheets:\n| sheet | recorded logical | atlas |\n|---|---|---|\n| 03 | 1022x2047 | 2041x4581 |\n| 01 | height 1781 | height 1773 |\n| 02 | height 1868 | height 1772 |\n\n**Expected:** after an arrange or replace that changes the atlas size, the logical size follows it, or there is a way to set it explicitly. Today no tool sets the logical size directly.\n\n**Where (requester's reading, not yet verified by us):** `MainWindow.axaml.cs` `ApplyArrangeResult` (about line 3016) and the replace path (about line 2255) set the size but not the logical size.\n\n**Requester's workaround:** export the frames and pixels, re-add the picture (which takes the atlas size as its logical size), promote it back to a sheet, then re-import the frame table.\n\n**Recreate:**\n1. Open any archive with a sprite sheet.\n2. Run `arrange_frames` with a packing that changes the atlas dimensions, then save.\n3. `hbacli inspect` the entry: the logical size still shows the pre-arrange dimensions.\n\n**Test:** after `arrange_frames` or `replace_entry` changes the atlas size, assert that logical width/height == the atlas width/height (or the explicitly requested value).\n\n**Version seen:** the publish build launched from `hba-workshop/src/Hba.Workbench/bin/publish` on 2026-10-05.\n\nScope note: the fix is likely `ui` (the arrange and replace paths). An explicit set-logical-size tool, if wanted, would be an `automation` contract. Both are to be decided when scheduled.\n\n**Done when:** after `arrange_frames` or `replace_entry` changes the atlas size, the saved entry's logical width/height equal the atlas size (verified over MCP and with `hbacli inspect`), and the Test above is in place.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }

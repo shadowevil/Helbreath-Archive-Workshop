@@ -1,7 +1,7 @@
 {
   "id": "WB-0054",
   "summary": "Tool arguments of the wrong type or range are silently coerced or ignored (add_frame w/h, index, limit, indices)",
-  "status": "open",
+  "status": "in_review",
   "severity": "low",
   "owner_area": "automation",
   "target_patch": "wb-20",
@@ -12,13 +12,15 @@
   ],
   "author": "test",
   "created": "2026-11-01T00:50:00Z",
-  "updated": "2026-11-01T00:50:00Z",
+  "updated": "2026-11-01T00:58:23Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "95844e2"
+    ],
     "files": [],
     "tickets": [
       "WB-0022"
     ]
   },
-  "body": "Tool arguments of the wrong type or range are silently coerced or ignored instead of refused.\n\n**Measured** (wb-20-backlog-sweep Debug build, port 4010, effects.hba copy, pet_sparkle selected; all replies `ok:true`):\n- `add_frame {x:0,y:0,w:-5,h:70000}` -> `Added frame 7 (-5x70000 at 0,0).`; `get_frames` then shows `w:0, h:65535` (clamped without notice) and a save writes it.\n- `center_pivot {index:\"abc\"}` and `{index:[1]}` -> `Centered pivot of frame 0.` (index treated as 0 instead of refused). `update_frame {index:0,x:\"zz\"}` -> `Updated frame 0.` (x taken as 0).\n- `select_frames {indices:\"nope\"}` -> `Selected 0 frame(s)`; `{indices:[1,\"a\",null]}` -> selected `[1]` (bad items dropped silently).\n- `list_entries {limit:\"x\"}` ignores the limit and returns the whole 25,000-entry array unpaged (3.5 MB); `limit:0` returns count 0.\n- `view_animation {speedMs:\"x\"}` -> ok.\n- `screenshot {target:5}` -> `{\"ok\":false,\"error\":\"The requested operation requires an element of type 'String', but the target element has type 'Number'.\"}` (raw .NET text).\n- `close_archive` on a dirty archive in **Full** mode says `refusing to close: archive has unsaved changes (Observe mode will not discard).` (the wording names Observe).\n\nThe reply shape is always right (`{ok,...}` JSON, `isError` on failures; the ping afterwards answered), so this is validation, not the WB-0022 shape bug.\n\n**Done when:** a non-numeric or out-of-range argument returns `ok:false` naming the argument (frame `w`/`h` must be 1..65535, `index`/`limit`/`offset` integers), the `close_archive` refusal drops the Observe wording, and `test` verifies the cases above over MCP.\n"
+  "body": "Tool arguments of the wrong type or range are silently coerced or ignored instead of refused.\n\n**Measured** (wb-20-backlog-sweep Debug build, port 4010, effects.hba copy, pet_sparkle selected; all replies `ok:true`):\n- `add_frame {x:0,y:0,w:-5,h:70000}` -> `Added frame 7 (-5x70000 at 0,0).`; `get_frames` then shows `w:0, h:65535` (clamped without notice) and a save writes it.\n- `center_pivot {index:\"abc\"}` and `{index:[1]}` -> `Centered pivot of frame 0.` (index treated as 0 instead of refused). `update_frame {index:0,x:\"zz\"}` -> `Updated frame 0.` (x taken as 0).\n- `select_frames {indices:\"nope\"}` -> `Selected 0 frame(s)`; `{indices:[1,\"a\",null]}` -> selected `[1]` (bad items dropped silently).\n- `list_entries {limit:\"x\"}` ignores the limit and returns the whole 25,000-entry array unpaged (3.5 MB); `limit:0` returns count 0.\n- `view_animation {speedMs:\"x\"}` -> ok.\n- `screenshot {target:5}` -> `{\"ok\":false,\"error\":\"The requested operation requires an element of type 'String', but the target element has type 'Number'.\"}` (raw .NET text).\n- `close_archive` on a dirty archive in **Full** mode says `refusing to close: archive has unsaved changes (Observe mode will not discard).` (the wording names Observe).\n\nThe reply shape is always right (`{ok,...}` JSON, `isError` on failures; the ping afterwards answered), so this is validation, not the WB-0022 shape bug.\n\n**Done when:** a non-numeric or out-of-range argument returns `ok:false` naming the argument (frame `w`/`h` must be 1..65535, `index`/`limit`/`offset` integers), the `close_archive` refusal drops the Observe wording, and `test` verifies the cases above over MCP.\n\n**Built, reviewed and verified, 2026-10-31** (branch wb-20-backlog-sweep, commit 95844e2, PR shadowevil/Helbreath-Archive-Workshop#14): Release and Debug builds 0 warnings / 0 errors; 209 unit tests pass; reviewed per side with re-reviews of every fix round; verified over MCP on the Debug build by `test` (per-ticket results in the PM's session report). Goes to `done` when the PR merges; the merge waits for hba-lib to commit HBA-0062, which this branch builds against.\n"
 }
