@@ -229,10 +229,10 @@ python src/tools/tickets/author.py comment <id> --author pm --body-file <file, o
 ## 4. The viewer
 
 ```
-python src/tools/tickets/serve.py              ensure it is running; prints the URLs
-python src/tools/tickets/serve.py --local-only same, but bound to 127.0.0.1 (no LAN, no firewall prompt)
-python src/tools/tickets/serve.py --stop       stop the recorded server
-python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to stop
+python src/tools/tickets/serve.py                  ensure it is running, bound to 127.0.0.1; prints the URL
+python src/tools/tickets/serve.py --all-interfaces same, but reachable from the local network (our launch setting)
+python src/tools/tickets/serve.py --stop           stop the recorded server
+python src/tools/tickets/serve.py --foreground     run in this console, Ctrl+C to stop
 ```
 
 - **Viewer ports live in 18000-19000, one per project** (user rule, 2026-09-30: every ticket system's viewer
@@ -241,11 +241,13 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
   ports taken (Helbreath 18480, this project 18490, hba-lib 18500). Moving ours means picking a free port in the
   range, setting `viewer_port`, and telling Ticket Master. Never stop anything on another project's port.
 - **Port 18490**, from `viewer_port` in `config.json`, clear of the Workbench's own MCP servers (4000, verifier
-  4010) and the other ticket viewers. The default bind is `0.0.0.0` so a phone on the same network can open
-  it; it prints `http://127.0.0.1:18490/` and one `http://<LAN IPv4>:18490/` per private address, the
-  default-route adapter first.
+  4010) and the other ticket viewers. The tool binds `127.0.0.1` by default (1.4.0); **we run it with
+  `--all-interfaces`** so a phone or PC on the local network can open it (user, 2026-11-01: "Yes - local
+  network only"). It then prints `http://127.0.0.1:18490/` and one `http://<LAN IPv4>:18490/` per private
+  address, the default-route adapter first. Local network only: never forward or expose the port beyond it.
 - **In a Claude session it runs as a background task**, so the user can see it running: `serve.py --stop`
-  (clears a detached one), then `python -u src/tools/tickets/serve.py --foreground` with run-in-background.
+  (clears a detached one), then `python -u src/tools/tickets/serve.py --foreground --all-interfaces` with
+  run-in-background.
   A foreground run records its PID like a detached one and echoes every log line (requests, live-stream
   connects) to its output, so the task view shows it working. Closing the session ends it; the next session
   starts it again.
@@ -257,7 +259,7 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
   (`viewer_service`), it prints the URLs and exits 0. Otherwise it starts itself **detached** (no console
   window, survives the calling shell), records `{pid, port, bind, script, started, service, cwd, created}` in
   `build/tickets/serve.pid`, waits for the health answer and exits 0. It refuses (exit 1) if something else
-  holds the port. To change the binding (LAN <-> local-only), `--stop` first. The log is
+  holds the port. To change the binding (LAN <-> 127.0.0.1), `--stop` first. The log is
   `build/tickets/serve.log` (restarted past 512 KB). A broken `config.json` prints its `ERROR` line at start,
   and `--stop` still works.
 - **`--stop` stops only the recorded PID**, and only after confirming it is this server - its `/api/health`
@@ -266,7 +268,7 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
   still matches the record). It never stops anything by name; a stale pid file, or one whose PID a later
   process has taken, is cleared.
 - **First LAN start: Windows asks once to let python.exe through the firewall. Choose Private networks only.**
-  Never change firewall settings from a script or agent. Use `--local-only` for tests so no prompt appears.
+  Never change firewall settings from a script or agent. Tests run without `--all-interfaces`, so no prompt appears.
 - **Read-only.** GET only (everything else is 405). The whole site is a fixed route table: `/`, the page files,
   the three icons, `/lib/marked.min.js`, `/lib/purify.min.js` (served from `src/tools/tickets/lib/`),
   `/api/tickets` (every ticket, the tag store keyed by id, its `tag_format`, the `tag_groups` and any `problems`,
@@ -452,5 +454,5 @@ the schema format, the `tickets` skill, the rules doc template and the optional 
 - No editing from the page - it is view-only.
 - No editing of comments, no commenting from the page (comments are written by the CLI), no assignees beyond
   `owner_area`, and no history beyond `git log` of the file.
-- No authentication: anyone on the LAN who can reach port 18490 can read the tickets. Use `--local-only` on an
+- No authentication: anyone on the LAN who can reach port 18490 can read the tickets. Drop `--all-interfaces` on an
   untrusted network.
