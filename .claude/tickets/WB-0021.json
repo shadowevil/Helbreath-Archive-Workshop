@@ -1,7 +1,7 @@
 {
   "id": "WB-0021",
   "summary": "Pending split-policy or compression-level change is not shown as unsaved",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "ui",
   "target_patch": "wb-20",
@@ -11,10 +11,11 @@
   ],
   "author": "ui",
   "created": "2026-10-01T04:18:32Z",
-  "updated": "2026-11-01T00:58:19Z",
+  "updated": "2026-11-01T04:27:20Z",
   "links": {
     "commits": [
-      "95844e2"
+      "95844e2",
+      "a0400ac"
     ],
     "files": [
       "src/Hba.Workbench/MainWindow.axaml.cs:1157"

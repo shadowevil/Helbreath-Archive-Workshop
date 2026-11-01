@@ -1,7 +1,7 @@
 {
   "id": "WB-0049",
   "summary": "Path-only tools hit the first open archive when several archives share a path; list_entries without archive lists one archive",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "automation",
   "target_patch": "wb-20",
@@ -10,10 +10,11 @@
   ],
   "author": "test",
   "created": "2026-11-01T00:06:37Z",
-  "updated": "2026-11-01T00:58:22Z",
+  "updated": "2026-11-01T04:27:28Z",
   "links": {
     "commits": [
-      "95844e2"
+      "95844e2",
+      "a0400ac"
     ],
     "files": [],
     "tickets": [

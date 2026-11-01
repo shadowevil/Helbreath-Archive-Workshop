@@ -1,7 +1,7 @@
 {
   "id": "WB-0025",
   "summary": "update_frame / add_frame on a selected-but-unreadable sheet say 'select a spritesheet entry first.'",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "ui",
   "target_patch": "wb-20",
@@ -12,10 +12,11 @@
   ],
   "author": "test",
   "created": "2026-10-01T04:30:30Z",
-  "updated": "2026-11-01T00:58:20Z",
+  "updated": "2026-11-01T04:27:23Z",
   "links": {
     "commits": [
-      "95844e2"
+      "95844e2",
+      "a0400ac"
     ],
     "files": [],
     "tickets": [

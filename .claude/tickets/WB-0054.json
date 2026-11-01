@@ -1,7 +1,7 @@
 {
   "id": "WB-0054",
   "summary": "Tool arguments of the wrong type or range are silently coerced or ignored (add_frame w/h, index, limit, indices)",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "automation",
   "target_patch": "wb-20",
@@ -12,10 +12,11 @@
   ],
   "author": "test",
   "created": "2026-11-01T00:50:00Z",
-  "updated": "2026-11-01T00:58:23Z",
+  "updated": "2026-11-01T04:27:31Z",
   "links": {
     "commits": [
-      "95844e2"
+      "95844e2",
+      "a0400ac"
     ],
     "files": [],
     "tickets": [
