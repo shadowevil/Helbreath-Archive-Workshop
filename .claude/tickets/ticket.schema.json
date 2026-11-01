@@ -3,6 +3,14 @@
   "$id": "ticket.schema.json",
   "title": "HBA Workbench ticket",
   "description": "One ticket per file, .claude/tickets/<id>.json. Edit with tickets.py in the tool folder (src/tools/tickets or tools/tickets); rules in .claude/docs/tickets.md. tickets.py validate enforces this schema plus the cross-file checks a schema cannot express (file name = id, tags held by the tag store tags.json, the tag groups in config.json, ticket links resolve, no ticket links to itself, a block is listed on both tickets).",
+  "x-project-owned": [
+    "/properties/id/pattern",
+    "/$defs/ticket_ids/items/pattern",
+    "/properties/status/enum",
+    "/properties/severity/enum",
+    "/properties/owner_area/enum",
+    "/properties/author/enum"
+  ],
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -54,16 +62,35 @@
     },
     "status": {
       "type": "string",
-      "enum": ["open", "in_progress", "in_review", "user_review", "verified", "blocked", "done", "wont_do"]
+      "enum": [
+        "open",
+        "in_progress",
+        "in_review",
+        "user_review",
+        "verified",
+        "blocked",
+        "done",
+        "wont_do"
+      ]
     },
     "severity": {
       "type": "string",
-      "enum": ["critical", "high", "medium", "low"]
+      "enum": [
+        "critical",
+        "high",
+        "medium",
+        "low"
+      ]
     },
     "owner_area": {
       "description": "The team area that writes the fix: ui (views, dialogs, canvas), automation (Integration/, Automation/, the MCP surface), test (verifier), project (PM-owned: docs, tooling, build).",
       "type": "string",
-      "enum": ["ui", "automation", "test", "project"]
+      "enum": [
+        "ui",
+        "automation",
+        "test",
+        "project"
+      ]
     },
     "target_patch": {
       "description": "Free text: 'next', a version such as '0.2.0', or 'backlog'.",
@@ -80,12 +107,22 @@
     "author": {
       "description": "Who filed it.",
       "type": "string",
-      "enum": ["user", "pm", "ui", "automation", "test"]
+      "enum": [
+        "user",
+        "pm",
+        "ui",
+        "automation",
+        "test"
+      ]
     },
     "links": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["commits", "files", "tickets"],
+      "required": [
+        "commits",
+        "files",
+        "tickets"
+      ],
       "properties": {
         "commits": {
           "type": "array",
@@ -128,7 +165,11 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["author", "at", "body"],
+        "required": [
+          "author",
+          "at",
+          "body"
+        ],
         "properties": {
           "author": {
             "$ref": "#/properties/author"
