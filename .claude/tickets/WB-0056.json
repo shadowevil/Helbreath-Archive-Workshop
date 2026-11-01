@@ -1,0 +1,27 @@
+{
+  "id": "WB-0056",
+  "summary": "Adopt hba-lib strict entry-path validation (HBA-0065): match spec sect. 6, catch ArgumentException on Add/Move",
+  "status": "done",
+  "severity": "high",
+  "owner_area": "ui",
+  "target_patch": "next",
+  "tags": [
+    17
+  ],
+  "author": "pm",
+  "created": "2026-11-01T01:35:14Z",
+  "updated": "2026-11-01T01:55:30Z",
+  "links": {
+    "commits": [
+      "1ba5cad"
+    ],
+    "files": [
+      "src/Hba.Workbench/Automation/EntryPathRules.cs"
+    ],
+    "tickets": [
+      "WB-0053",
+      "WB-0050"
+    ]
+  },
+  "body": "hba-lib's next commit, which also carries HBA-0062 to 0064 (the merge gate for PR #14), adds strict entry-path validation per spec sect. 6. The message below is from the hba-lib session, 2026-10-31:\n\n- `Archive.Add` / `Move` throw `ArgumentException(\"invalid entry path ...\")` for paths with \"..\", \".\" or empty segments, '\\', ':', control characters, a trailing '.' or space, or a device name (CON, aux.txt, ...).\n- `Open` rejects archives that hold such paths as corrupt.\n\nAdopt it when the commit lands, before PR #14 merges:\n1. `EntryPathRules.CheckNewName` (src/Hba.Workbench/Automation/EntryPathRules.cs) already covers `..`, `.`, empty segments, `\\`, `:`, control characters and surrounding whitespace. It does not yet cover a trailing '.' or Windows device names. Match the spec exactly (read docs/hba/spec.md sect. 6 in hba-lib), or prefer an Hba.Core validator if one is exported.\n2. Every Workbench path into Add/Move must turn an `ArgumentException` into a clear refusal rather than an unhandled throw. That covers rename, Add File, New Folder, drag/move, replace, arrange and import, plus the MCP tools rename_entry and add_file.\n3. Open: an archive with now-invalid names opens as \"corrupt\". Check that the message says why, and measure whether any archive in test/ or in the user's set is affected. If one is, that is a user-facing regression to raise with hba-lib; any repair path is upstream's job.\n4. Add unit tests for the new rules.\n"
+}
