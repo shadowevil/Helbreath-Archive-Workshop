@@ -8,7 +8,7 @@ the user can see them. **Chat is still where a finding is reported; the ticket i
 `tickets` project skill (`.claude/skills/tickets/SKILL.md`) is the procedure for reading, filing, updating and
 closing; this doc holds the rules it follows. Where they differ, this doc wins.
 
-Ticket system version: **1.3.0** (Ticket Master's release, taken whole; WB-0035). Our section numbers predate the
+Ticket system version: **1.4.0** (Ticket Master's release, taken whole; WB-0057). Our section numbers predate the
 release template and are ours to keep: its sect. 5a is our sect. 6, its sect. 6 our sect. 7, its sect. 7 our
 sect. 8. The skill names the sections it relies on, and its Settings "Rules doc" row maps each name to our number.
 
@@ -51,6 +51,7 @@ visible changed in the upgrade:
 | `icon_color` | absent: `#007acc` (the icons' background, `#rrggbb`; a bad value stops the CLI, the viewer and `make_icons.py` with an error naming the key) | `#007acc` (Visual Studio blue) |
 | `tool_dir` | absent (the tool folder, relative to the repo root; the optional hooks guard it and Ticket Master's `release.py identify` compares it) | the hooks: `tools/tickets`, then `src/tools/tickets`; `identify`: `src/tools/tickets`, then `tools/tickets` |
 | `tag_groups` | absent: we set no groups (the tags every ticket must carry, as a list of `{"name", "tags": [tag names], "min", "max"}`; section 3) | no groups |
+| `page_title` | absent (1.4.0; the viewer's page title and heading, any string, used as written; an empty string falls back to `<store_name> Tickets`; a non-string stops the CLI and the viewer with an error naming the key) | `store_name` + ` Tickets` |
 
 Files are UTF-8, pretty-printed (2 spaces), LF, in a fixed field order - the CLI writes them that way, so
 every ticket diffs alike. They are tracked in git like any doc.
@@ -66,15 +67,17 @@ every ticket diffs alike. They are tracked in git like any doc.
 | `summary` | one line (max 200) saying what is wrong or wanted; a line break is refused |
 | `body` | GitHub-flavoured markdown (tables, task lists, fenced code, links, images): the finding, the **measured facts**, the ask, and "done when". Cite code by function or `file:line (as of <date>)`. A peer board's ticket is cited here, by id and absolute JSON path (section 6) |
 | `tags` | ids from the tag store, `tags.json`, e.g. `[1, 4]`. You give and read them by name: the CLI and `author.py` store the id. Add a tag first with `author.py tags add` (with a colour readable on both themes). The tag groups say which a ticket must carry (section 3; we set none). We use no tag for an issue a peer sends; `upstream` marks our ticket about an hba-lib fault (section 6) |
-| `status` | `open` / `in_progress` / `in_review` / `blocked` / `done` / `wont_do`. The viewer shows `open` as a gray **TODO** and `in_review` as **In review**; the stored values stay as written. `in_review` counts as active |
+| `status` | `open` / `in_progress` / `in_review` / `user_review` / `verified` / `blocked` / `done` / `wont_do`. The viewer shows `open` as a gray **TODO**, `in_review` as **In review**, `user_review` as a highlighted **User review** and `verified` as **Verified**; the stored values stay as written. Everything but `done` and `wont_do` counts as active. `user_review` and `verified` are 1.4.0 (section 5 says when to use each) |
 | `severity` | `critical` (loses work or data, or blocks everyone) / `high` (blocks a test or gives false evidence) / `medium` (wrong behaviour with a workaround) / `low` (cleanup, cosmetics, questions) |
 | `owner_area` | the team area that writes the fix (below) |
 | `target_patch` | free text: `next`, a version (`0.2.0`), or `backlog` for work nobody has scheduled |
 | `created`, `updated` | ISO 8601 UTC to the second (`2026-09-30T21:40:00Z`). The CLI sets both; `set` bumps `updated` |
 | `author` | who filed it: `user` / `pm` / `ui` / `automation` / `test`. An issue a peer session sends is filed `--author pm` (the schema has no outside author); the body names the requester |
-| `links.tickets` | related tickets **on this board** - `WB-` ids that must exist (`validate` fails a dangling one). A peer's id goes in the body |
+| `links.blocks`, `links.blocked_by`, `links.relates_to` | typed links to tickets **on this board** (1.4.0) - `WB-` ids that must exist (`validate` fails a dangling one or a link to itself). All optional: a ticket without them validates as before, and a writer adds the list at its first link and drops it when it empties. A block is written on **both** tickets (A `blocks` B is B `blocked_by` A). A peer's id goes in the body |
+| `links.tickets` | the untyped list from before 1.4.0, still read, as relates-to. New links use the typed lists |
 | `links.files` | repo-relative paths, optionally `path:line` or `path:line-line` |
 | `links.commits` | commit hashes (7-40 hex), e.g. the commit that fixed it |
+| `comments` | optional list of `{author, at, body}`, oldest first, appended by `comment` (section 3); `author` is the `author` enum, `at` a UTC timestamp, `body` markdown. Never edited. The viewer shows them newest first |
 
 `owner_area` values:
 
@@ -97,10 +100,15 @@ python src/tools/tickets/tickets.py new --summary "Pivot dot drifts after a fram
     --link-file src/Hba.Workbench/MainWindow.axaml.cs:120 --link-ticket WB-0001
 python src/tools/tickets/tickets.py set WB-0002 --status in_progress
 python src/tools/tickets/tickets.py set WB-0002 --status in_review
+python src/tools/tickets/tickets.py set WB-0002 --status verified
+python src/tools/tickets/tickets.py set WB-0002 --status user_review
 python src/tools/tickets/tickets.py set WB-0002 --status done --link-commit 1a2b3c4
 python src/tools/tickets/tickets.py set 2 --add-tag frames --remove-tag ui --severity low
 python src/tools/tickets/tickets.py set WB-0002 --body-file .claude/scratch/<role>/<task>/body.md
 python src/tools/tickets/tickets.py set WB-0002 --append-body-file .claude/scratch/<role>/<task>/addition.md
+python src/tools/tickets/tickets.py set WB-0002 --blocked-by WB-0001 --relates 7
+python src/tools/tickets/tickets.py set WB-0002 --remove-blocked-by WB-0001
+python src/tools/tickets/tickets.py comment WB-0002 --author pm --body-file .claude/scratch/<role>/<task>/comment.md
 python src/tools/tickets/tickets.py list --active --owner ui
 python src/tools/tickets/tickets.py list --tag mcp --severity high,medium --text pivot
 python src/tools/tickets/tickets.py show WB-0002
@@ -122,11 +130,29 @@ tracker (Ticket Master's `ADOPTING.md`, "Migrating from another tracker"), not f
   dangling link, bad value) and leaves the file untouched. Since it checks the changed ticket, it can repair one
   (a summary too long, a missing field). It refuses up front only a ticket it cannot work on (another id in the
   file, `tags` or a `links` entry not a list, `links` not an object): `ERROR <id> cannot be changed with set: ...`.
-- `show` prints an invalid ticket as far as it reads, then `WARNING <id> is invalid (...); run validate`.
-- `list` filters: `--status` (comma list), `--active` (open, in_progress, in_review, blocked), `--severity`,
+- **Typed links** (1.4.0): `new` and `set` take `--block`, `--blocked-by` and `--relates` (ids or bare numbers,
+  comma-separated, repeatable), and `set` also `--remove-block`, `--remove-blocked-by` and `--remove-relates`
+  (which also clears the id from the old `links.tickets`). A block is written on **both** tickets, and each other
+  ticket must exist and be usable: the command checks every ticket it will write first, and writes none if one
+  fails (`updated <id> (the other side of the blocks)` names the others). A link to the ticket itself is refused.
+  `list` adds `[blocked by <ids>]` and `[N comment(s)]` after a summary.
+- **Comments** (1.4.0) are CLI-only; the viewer stays read-only. `comment <id> --author <enum> --body-file <file|->`
+  appends `{author, at, body}` and bumps `updated`; an empty body is refused. A comment is never edited or
+  removed: correct one with a later comment.
+- **Mentions are derived, never stored.** A `WB-NNNN` in a body or a comment (outside inline code and fenced
+  code, and not part of a longer word) is a mention: **just write the id** in the text, there is nothing to run.
+  The viewer links it, and the ticket's detail shows "Mentions" and "Mentioned by" groups; `show` prints
+  `mentions:` and `mentioned by:` lines.
+- `show` prints an invalid ticket as far as it reads, then `WARNING <id> is invalid (...); run validate`. It prints
+  the typed links, the mentions and then the comments, newest first.
+- `list` filters: `--status` (comma list), `--active` (open, in_progress, in_review, user_review, verified, blocked), `--severity`,
   `--owner`, `--target`, `--tag` (all must match), `--text` (summary or body).
 - `validate` checks every file against the schema, file name = id, duplicate ids, tags held by the tag store,
-  the tag groups, ticket links that resolve, `updated` not before `created`. It exits 1 on any problem - run it
+  the tag groups, ticket links that resolve (typed ones too; none to the ticket itself), a block listed on both
+  tickets (`links.blocks names X, but X's links.blocked_by lacks Y: run tickets.py set ...`), no ticket both
+  blocking and blocked by the same one, a comment not dated before its ticket, `updated` not before `created`.
+  It prints `WARNING <id>: mentions <ids> in its body or comments, which is not in the store` (a warning, not a
+  failure) for a mentioned id with no ticket. It exits 1 on any problem - run it
   after editing tickets, and before a commit that touches `.claude/tickets/`.
 - The body file lives in the author's scratch (`.claude/scratch/<role>/<task>/`), never among the tickets, and
   is deleted after use; `--body-file -` needs no file at all. A body file that cannot be read stops the command
@@ -143,8 +169,9 @@ tracker (Ticket Master's `ADOPTING.md`, "Migrating from another tracker"), not f
 ```
 
 Ids are given in order from `next_id` and never reused or renumbered. A name is unique, lowercase letters,
-digits and `_`, with at least one letter or `_`. A ticket stores ids; everyone reads and types names. Renaming a
-tag changes only the store.
+digits and `_`, with at least one letter or `_`. **A hyphen is not allowed in a tag name**: write `_` where an
+`owner_area` value has `-`, so the tag for `re-docs` is `re_docs` (the tools do not convert it for you). A ticket
+stores ids; everyone reads and types names. Renaming a tag changes only the store.
 
 **Tag groups**, in `config.json`, say how many tags of a set every ticket must carry. They are written with tag
 names. `min` defaults to 0 and `max` to `null` (any number). We set none; the format, as an example:
@@ -170,14 +197,20 @@ python src/tools/tickets/author.py rules                               the tag g
 python src/tools/tickets/author.py draft <the flags of tickets.py new>  the ticket new would write, or its problems
 python src/tools/tickets/author.py draft --from-json <file, or - for stdin>
 python src/tools/tickets/author.py new <the same input as draft>        writes it; prints created <id> - <summary>
+python src/tools/tickets/author.py comment <id> --author pm --body-file <file, or - for stdin>
 ```
 
 - **File through `draft`, then `new`.** `draft` writes nothing. Field problems come first; the tags and the tag
   groups are checked once the fields pass, so a missing group, such as
   `tag group type: pick exactly 1 of bug, cleanup, docs (has none)`, may show only on the next `draft`.
 - **`--from-json`** takes one JSON object with the keys of an `import` record: `summary`, `severity`, `owner`,
-  `author`, and optionally `status`, `target`, `tags` (names), `body` and `links`. `new` sets `id`, `created` and
-  `updated`.
+  `author`, and optionally `status`, `target`, `tags` (names), `body`, `links` (`tickets`, `files`, `commits` and,
+  from 1.4.0, `blocks`, `blocked_by`, `relates_to`). `new` sets `id`, `created` and `updated`. `comments` is
+  refused: create the ticket, then add each comment with `comment`.
+- **Typed links and comments through `author.py`** (1.4.0): `draft` and `new` take `--block`, `--blocked-by` and
+  `--relates`; `new` writes the other side of each block on the ticket it names, which must exist, and prints
+  `updated <ids> (the other side of its blocks)`. `comment` does what `tickets.py comment` does and, with
+  `--json`, returns `id`, `comment` and `comments` (the count).
 - **Quote a colour:** unquoted, `#` starts a comment in the shell. After `tags rename`, a tag group in
   `config.json` that names the old name must be changed by hand; the command warns.
 - **`tags rename` waits for the conversion.** It refuses, writing nothing, while any ticket still carries the old
@@ -248,10 +281,12 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
 - **The page**: Visual Studio 2022 look, Dark by default, Light from the top-bar toggle (remembered per
   browser under `theme_key`; `?theme=light|dark` forces one for a visit without storing it). A filter bar
   (status, severity, tag, owner, patch, sort, search), a count per status (tap to filter), a sortable list
-  (key, summary + tag chips, severity, status, owner, updated) and the selected ticket's detail: metadata,
-  links (ticket links open that ticket; files and commits are text) and the body rendered by marked and
-  sanitised by DOMPurify. `#WB-0002` in the URL selects a ticket, so a link can point at one; bare `WB-NNNN`
-  in a body becomes a link. A peer's id stays text: it is not on this board.
+  (key, summary + tag chips, severity, status, owner, updated) and the selected ticket's detail: the subject, the
+  tags, the body rendered by marked and sanitised by DOMPurify, the linked tickets (blocked by, blocks, relates to,
+  plus "Mentions" and "Mentioned by"; each opens that ticket; files and commits are text), then the comments,
+  newest first, 10 at a time with a "load more" button. `#WB-0002` in the URL selects a ticket, so a link can
+  point at one; a bare `WB-NNNN` in a body or comment becomes a link. A peer's id stays text: it is not on this
+  board.
 - **On a phone** (under 900 px): the list is full screen, a ticket opens as its own view with a back control,
   and the phone's back gesture works (the hash is the history). Filters sit in a bottom sheet. Touch targets
   are at least 44 px; nothing scrolls sideways at 360 px - a wide table or code block scrolls inside its own
@@ -273,11 +308,16 @@ python src/tools/tickets/serve.py --foreground run in this console, Ctrl+C to st
   rather than guessing.
 - **Status tracks the work, live.** Set a ticket `in_progress` when an agent is dispatched on it (or the PM
   starts it), `in_review` when the work is done and handed to a reviewer (or the user) for review, back to
-  `in_progress` if the review sends it back, `blocked` with a body line saying on what, and back to `open` if
-  the work is dropped. Work with no ticket gets one when it starts, so the board always shows what is active.
+  `in_progress` if the review sends it back, `verified` once the review has passed and the checks are green (only
+  landing it is left: the commit, merge or delivery), `blocked` with a body line saying on what, and back to
+  `open` if the work is dropped. Work with no ticket gets one when it starts, so the board always shows what is
+  active.
+- **`user_review` hands a ticket to the user** (1.4.0): set it, from any active status, when the ticket needs the
+  user to look at something or decide, with a body line or a comment saying what. The viewer highlights it, so
+  the user finds what waits on them. Once the user has answered, move it on (`in_progress`, `verified`, ...).
 - **Close with evidence**: `set <id> --status done --link-commit <hash>`, and append a line to the body saying
-  what verified it (the check and its result). Reviewed work is `done` only after the review passes. `wont_do`
-  needs a line saying why.
+  what verified it (the check and its result). Reviewed work is `done` only after the review passes, usually from
+  `verified`, and `done` always needs the commit link. `wont_do` needs a line saying why.
 - **Who writes.** The PM (the main session) files and updates tickets and owns severity and `target_patch`
   calls on tickets the user filed, and anything the user must decide. Agents may file tickets (any `--owner`:
   a finding is a finding) and update tickets in their own area, always through the CLI, and name every id they
@@ -404,6 +444,7 @@ the schema format, the `tickets` skill, the rules doc template and the optional 
 ## 8. What is not built
 
 - No editing from the page - it is view-only.
-- No comments, assignees beyond `owner_area`, or history beyond `git log` of the file.
+- No editing of comments, no commenting from the page (comments are written by the CLI), no assignees beyond
+  `owner_area`, and no history beyond `git log` of the file.
 - No authentication: anyone on the LAN who can reach port 18490 can read the tickets. Use `--local-only` on an
   untrusted network.

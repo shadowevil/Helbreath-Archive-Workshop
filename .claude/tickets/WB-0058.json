@@ -1,0 +1,30 @@
+{
+  "id": "WB-0058",
+  "summary": "1.4.0 upgrade smoke test",
+  "status": "wont_do",
+  "severity": "low",
+  "owner_area": "project",
+  "target_patch": "backlog",
+  "tags": [
+    15
+  ],
+  "author": "pm",
+  "created": "2026-11-01T14:37:55Z",
+  "updated": "2026-11-01T14:38:01Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "WB-0057"
+    ]
+  },
+  "body": "1.4.0 upgrade smoke test (WB-0057). Safe to ignore.\n\n1.4.0 upgrade smoke test; no effect to keep.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-01T14:38:00Z",
+      "body": "smoke comment, mentions WB-0057"
+    }
+  ]
+}
