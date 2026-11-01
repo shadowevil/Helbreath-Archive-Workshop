@@ -1,7 +1,7 @@
 {
   "id": "WB-0055",
   "summary": "Global write_guard: commands of very many short parts still near the 10 s timeout (decision: deeper caching or a size cap)",
-  "status": "blocked",
+  "status": "in_progress",
   "severity": "low",
   "owner_area": "project",
   "target_patch": "backlog",
@@ -11,7 +11,7 @@
   ],
   "author": "pm",
   "created": "2026-11-01T01:01:14Z",
-  "updated": "2026-11-01T01:01:14Z",
+  "updated": "2026-11-01T01:02:19Z",
   "links": {
     "commits": [],
     "files": [],

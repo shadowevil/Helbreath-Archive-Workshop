@@ -39,6 +39,7 @@
 **Changed**
 - `extract_all` runs off the UI thread with parallel writers, creates each folder once, refuses entry paths that leave the destination (rooted, UNC, drive, colon, `..`), and guards the archive while it runs (WB-0046).
 - `get_entry` no longer appends the `...(+N more chars)` marker; `list_entries` returns `ok:false` for an unknown archive.
+- The MCP agent guide `hba-workbench-mcp.md` is a lean index with sidecars in `hba-workbench-mcp/` (connect/modes/workflow, Observe tools, Full tools, gotchas by theme, frames and pivots); content moved verbatim, sect. numbering kept, and the automation/review briefs and ownership tables point at the sidecars.
 
 ### Test
 
