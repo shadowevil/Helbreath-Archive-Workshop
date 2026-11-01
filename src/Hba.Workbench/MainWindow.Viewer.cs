@@ -120,8 +120,9 @@ public partial class MainWindow
     internal System.Threading.Tasks.Task CurrentViewTask => _currentViewTask;
 
     // What the off-thread decode prepared for the view: the display bitmap of an image / sheet whose
-    // pixels match its dimensions, or the text of a data entry. Other kinds need only the payload.
-    private sealed record DecodedView(Bitmap? Bitmap, string? Text);
+    // pixels match its dimensions, the text of a data entry, or the detected format of an audio
+    // entry (or of a data entry whose bytes are audio, WB-0060). Other kinds need only the payload.
+    private sealed record DecodedView(Bitmap? Bitmap, string? Text, AudioInfo? Audio = null);
 
     // Drops any view still being decoded: the viewer is being torn down or replaced by something
     // other than an entry (the manifest, a placeholder).
@@ -344,9 +345,20 @@ public partial class MainWindow
     {
         byte[]? raw = entry.Raw;
         raw ??= entry.Raw; // guard kept from the upstream race WB-0041 (hba-lib now never returns null)
+        if (entry.Type == EntryType.Audio)
+        {
+            return new DecodedView(null, null, AudioProbe.Detect(raw, entry.Path));
+        }
         if (entry.Type == EntryType.Data)
         {
-            return new DecodedView(null, IsFontPath(entry.Path) ? null : SafeText(raw));
+            if (IsFontPath(entry.Path))
+            {
+                return new DecodedView(null, null);
+            }
+            // Audio by content gets the player, not the text editor.
+            return AudioProbe.Detect(raw, entry.Path) is { } audio
+                ? new DecodedView(null, null, audio)
+                : new DecodedView(null, SafeText(raw));
         }
         if (entry.Type is EntryType.Spritesheet or EntryType.Image)
         {
@@ -492,6 +504,19 @@ public partial class MainWindow
             return BuildFontViewer(entry);
         }
 
+        // Audio, and a Data entry whose bytes are audio (WB-0060): a play / pause / stop transport
+        // with a seekable scrub bar. Checked before the text editor. A view built without the
+        // off-thread decode (a resident entry) detects here; detection reads headers only.
+        if (entry.Type == EntryType.Audio)
+        {
+            return new AudioPlayerView(entry, decoded is null ? AudioProbe.Detect(entry.Raw, entry.Path) : decoded.Audio);
+        }
+        if (entry.Type == EntryType.Data &&
+            (decoded is null ? AudioProbe.Detect(entry.Raw, entry.Path) : decoded.Audio) is { } detectedAudio)
+        {
+            return new AudioPlayerView(entry, detectedAudio);
+        }
+
         // Data: a TextMate-highlighted code editor (VSCode's grammar engine) for text/json.
         if (entry.Type == EntryType.Data)
         {
@@ -587,12 +612,6 @@ public partial class MainWindow
             editor[Grid.RowProperty] = 1;
             grid.Children.Add(editor);
             return grid;
-        }
-
-        // Audio: a play / pause / stop transport with a seekable scrub bar.
-        if (entry.Type == EntryType.Audio)
-        {
-            return new AudioPlayerView(entry);
         }
 
         // Image / spritesheet: render the raw RGBA on the frame-overlay canvas.

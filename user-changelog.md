@@ -1,4 +1,15 @@
-﻿## The ticket backlog is cleared: safer edits and saves, large archives, and stricter tools
+﻿## Sound files of every common type play in the Workbench
+
+**Added**
+- The audio player plays WAV, MP3, Ogg Vorbis, Ogg Opus, FLAC, M4A/AAC and WMA, recognised from the file itself, including sounds stored as plain data. A format it cannot play says why.
+- Add File stores WAV and Ogg Vorbis sounds as audio entries, with their sample rate and channels.
+
+**Fixed**
+- A damaged or crafted sound file can no longer freeze or close the Workbench.
+
+Summary: Sound files of every common type now play in the Workbench, and agents can play, pause, seek and inspect them over MCP. (2026-11-01)
+
+## The ticket backlog is cleared: safer edits and saves, large archives, and stricter tools
 
 **Fixed**
 - Editing or undoing on an entry that cannot be read no longer risks closing the app, and undo and redo keep image changes across a save.

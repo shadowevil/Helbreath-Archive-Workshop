@@ -96,7 +96,15 @@ public sealed record SaveOutcome(
 // slice, NextOffset is where to resume.
 public sealed record EntryDetail(
     EntryInfo Info, string? Text, IReadOnlyList<FrameInfo>? Frames,
-    bool? Truncated = null, int? TotalChars = null, int? TextOffset = null, int? NextOffset = null);
+    bool? Truncated = null, int? TotalChars = null, int? TextOffset = null, int? NextOffset = null,
+    AudioDetail? Audio = null);
+
+// get_entry's audio block (WB-0060). StoredAs is "audio" for an Audio entry, "data" for a Data entry whose
+// bytes AudioProbe recognised. DurationSec is null when the header does not give it cheaply.
+public sealed record AudioDetail(string Format, int SampleRate, int Channels, double? DurationSec, string StoredAs);
+
+// audio_control's host reply: Status is the player's state after the action (null when there is no player).
+public sealed record AudioControlResult(bool Ok, string Message, AudioStatus? Status);
 
 // get_entry's host reply: the detail, or an error (ambiguous path / unknown archive). Both null = no such entry.
 public sealed record EntryDetailResult(EntryDetail? Detail, string? Error);

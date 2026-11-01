@@ -1,0 +1,29 @@
+{
+  "id": "WB-0060",
+  "summary": "Audio: play every common audio type (wav, mp3, ogg, flac, m4a/mp4, opus) and store sounds added via Add File as Audio",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "ui",
+  "target_patch": "next",
+  "tags": [
+    8
+  ],
+  "author": "user",
+  "created": "2026-11-01T19:48:08Z",
+  "updated": "2026-11-01T21:36:26Z",
+  "links": {
+    "commits": [
+      "c4696b0"
+    ],
+    "files": [
+      "src/Hba.Workbench/AudioPlayerView.cs",
+      "src/Hba.Workbench/MainWindow.EntryOps.cs:308",
+      "src/Hba.Workbench/MainWindow.Viewer.cs:593"
+    ],
+    "tickets": [],
+    "relates_to": [
+      "WB-0061"
+    ]
+  },
+  "body": "User, 2026-11-01: \"So, it's there just not wired up - go ahead and file a ticket. Cover all types of audio files - mp4, mp3, ogg, wav etc...\"\n\n**Now:**\n- The Workbench has a native player (`AudioPlayerView`, NAudio + NAudio.Vorbis) with play/pause/stop and a seek bar.\n- It opens only for `EntryType.Audio` (MainWindow.Viewer.cs:593).\n- It decodes only WAV PCM (`WaveFileReader`) and Ogg Vorbis (`VorbisWaveReader`).\n- Add File, in the UI and over MCP, recognises images only. Every sound file is stored as `EntryType.Data` (MainWindow.EntryOps.cs:308), so it never gets the player.\n- Hba.Core's `AudioCodec` has only `WavPcm = 0` and `OggVorbis = 1`. Other formats need upstream codecs; see the linked upstream ticket.\n\n**Want (all common audio types):** wav (PCM, IEEE float, ADPCM/other), mp3, ogg (Vorbis, and Opus), flac, m4a/mp4/aac, and wma where Windows can decode it.\n\n1. **Playback:**\n   - The viewer opens the player for an `Audio` entry, and for a `Data` entry that is audio by content (magic bytes: RIFF/WAVE, OggS, ID3 or an MPEG frame sync, fLaC, ftyp, ASF), with the extension as a fallback hint.\n   - Pick the decoder by content. Use NAudio's readers where they exist (WaveFileReader + format conversion, Mp3FileReader, VorbisWaveReader). Use `MediaFoundationReader` from a stream for AAC/M4A/MP4/WMA, and FLAC on Windows 10+. For Opus, use a managed decoder such as Concentus.Oggfile, or report it as unsupported.\n   - Measure each decoder on a sample, and say which formats need which package or OS codec.\n   - A format that can't be decoded shows a clear \"cannot play <format>: <reason>\" message in the viewer, not an exception.\n   - The info line shows the detected format, sample rate, channels and duration.\n2. **Add File:**\n   - Store WAV PCM and Ogg Vorbis as `EntryType.Audio` with `AudioMeta` (SampleRate, Channels, Codec, FrameCount) read from the header. Keep the extension.\n   - Store other audio as `Data`, with its extension, until Hba.Core has a codec for it. It still plays through item 1.\n   - Once upstream adds codecs, store those as `Audio` too.\n3. **MCP:** every new feature must be drivable and observable.\n   - `get_entry` / `list_entries` report the detected audio format and metadata for audio entries, including Data entries detected as audio.\n   - A tool such as `audio_control` (play / pause / stop / seek / state) drives the player, mirroring `animation_control`.\n   - The contract is agreed before either side is written.\n4. **Tests:** unit tests for format detection from magic bytes and for header parsing (WAV fmt chunk, Ogg Vorbis ident header). Use small generated samples; no copyrighted audio in the repo.\n\n**Done when:** each format above either plays in the viewer and over MCP, or is refused with a named reason, verified over MCP on generated samples. Add File stores WAV PCM and Ogg Vorbis as `Audio` with correct metadata.\n"
+}

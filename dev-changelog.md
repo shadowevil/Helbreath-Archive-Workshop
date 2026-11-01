@@ -1,4 +1,39 @@
-﻿## The ticket backlog is cleared: safer edits and saves, large archives, and stricter tools
+﻿## Sound files of every common type play in the Workbench
+
+### UI
+
+**Added**
+- `AudioFormats.cs`: `AudioProbe.Detect` recognises audio by content (RIFF/WAVE fmt tag, OggS Vorbis/OpusHead, ID3/MPEG sync, fLaC, ISO BMFF `ftyp` with a `soun` track, ASF, ADTS) and never throws; `AudioInfo`, `AudioStatus`, `MetaFor` (WAV frame count = data bytes / block align; Vorbis = last granule of the first stream) (WB-0060).
+- `AudioDecoders.cs`: WaveFileReader (+ ACM conversion for float, ADPCM, mu-law), Mp3FileReader, VorbisWaveReader, Concentus Opus (`OpusWaveStream`), and `StreamMediaFoundationReader` for FLAC, AAC/M4A/MP4 and WMA, each behind `LockedWaveStream` so a seek never races the playback thread; an undecodable format refuses with "cannot play <format>: <reason>" (WB-0060).
+- The viewer opens the player for an Audio entry and for a Data entry that is audio by content, detected off the UI thread; the player opens its decoder off the UI thread and reports `opening` until ready (Play pressed meanwhile is queued) (WB-0060).
+- `MainWindow.AudioControl` (play / pause / stop / seek / state on the current entry's player) (WB-0060).
+
+**Changed**
+- Add File (UI and MCP) stores WAV PCM and Ogg Vorbis as `EntryType.Audio` with `AudioMeta` read from the header; other audio stays Data and keeps its extension (WB-0060).
+- Unknown Hba.Core codec ids are named `codec <n>` instead of being decoded as Vorbis (WB-0060).
+
+**Fixed**
+- Review-found before release: a crafted MP4 with a 64-bit box size hung detection, and an empty `mdhd` box threw; detection is now bounded and total, fuzz-tested on truncated, extended, mutated and random input through the non-swallowing core (WB-0060).
+
+### Automation
+
+**Added**
+- `audio_control` (Observe): `action` play|pause|stop|seek(+`positionSec`)|state, returning `audio:{path, format, sampleRate, channels, durationSec, positionSec, state, error}`; states opening|playing|paused|stopped; failures are `{ok:false, error}`, except `state` on an undecodable entry, which answers `ok:true` with `audio.error`; `seek` on a stopped player leaves it `paused`; 21 Observe / 51 tools (WB-0060, WB-0062).
+- `get_entry` reports `audio:{format, sampleRate, channels, durationSec, storedAs}` for Audio entries (from `AudioMeta`, no payload load) and for Data entries with an audio-plausible extension (probed, then unloaded unless already in memory or current) (WB-0060).
+
+### Test
+
+**Added**
+- WB-0060 verified over MCP on generated samples: wav pcm/float/mu-law, ogg vorbis/opus, mp3, m4a, wma and flac each play, advance, seek, pause and stop; WAV PCM and Vorbis stay Audio across save and reload; refusals and the crafted MP4 behave; no dirty flag or undo from playback. 286 unit tests.
+
+### Project
+
+**Added**
+- Concentus 2.2.2 and Concentus.Oggfile 1.0.7 (Opus decoding); `.claude/hooks/log/` gitignored (global hooks' hit logs). Upstream ask WB-0061 (hba-lib HBA-0070): codec ids for MP3, AAC, FLAC, Opus and non-PCM WAV.
+
+Summary: UI, Automation, Test and Project: the audio player recognises and plays every common audio type, Add File stores WAV and Vorbis as audio, and `audio_control` drives it over MCP. (2026-11-01)
+
+## The ticket backlog is cleared: safer edits and saves, large archives, and stricter tools
 
 ### UI
 

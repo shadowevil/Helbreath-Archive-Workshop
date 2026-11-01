@@ -25,6 +25,8 @@ tokens/
 # report), and pre-change backup sets.
 .claude/scratch/
 .claude/.backups/
+# Global hooks' hit logs, written per project (e.g. stdin_guard).
+.claude/hooks/log/
 # Ticket viewer runtime state (pid file + log).
 build/tickets/
 

@@ -1,0 +1,34 @@
+{
+  "id": "WB-0061",
+  "summary": "Hba.Core AudioCodec covers only WavPcm and OggVorbis: add MP3, AAC/M4A, FLAC, Opus and non-PCM WAV codec ids",
+  "status": "blocked",
+  "severity": "medium",
+  "owner_area": "ui",
+  "target_patch": "next",
+  "tags": [
+    17
+  ],
+  "author": "pm",
+  "created": "2026-11-01T19:48:08Z",
+  "updated": "2026-11-01T19:48:59Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [
+      "WB-0060"
+    ]
+  },
+  "body": "Upstream ask for hba-lib (Hba.Core and the format spec). User, 2026-11-01: \"Cover all types of audio files - mp4, mp3, ogg, wav etc...\".\n\n**Now:** `AudioCodec` (Hba.Core Format.cs:30) defines only `WavPcm = 0` and `OggVorbis = 1`. An `Audio` entry's `AudioMeta.Codec` therefore cannot describe any other format, and the Workbench has to store MP3, AAC/M4A/MP4, FLAC, Opus or non-PCM WAV as untyped `Data`.\n\n**Ask:**\n1. Add codec ids, with spec text in sect. on audio metadata, for:\n   - Mp3\n   - Aac (M4A/MP4 container)\n   - Flac\n   - OggOpus\n   - WavFloat (IEEE float)\n   - WavAdpcm, or a general WavOther\n   - optionally Wma\n\n   Define what `SampleRate`, `Channels` and `FrameCount` mean for each.\n2. Readers must tolerate a codec id they don't know: open the archive, keep the entry, and expose the raw id. Old readers then don't reject new archives.\n3. Optionally, provide a header-probe helper (`AudioMeta? ProbeAudio(ReadOnlySpan<byte>)`). It would let packers and the Workbench fill `AudioMeta` the same way. Otherwise the Workbench parses headers itself.\n\n**Not asked:** decoding. Playback stays in the Workbench.\n\nLinks to the local wiring ticket.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-11-01T19:48:49Z",
+      "body": "Sent to hba-lib 2026-11-01; filed upstream as HBA-0070 (C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\hba-lib\\.claude\tickets\\HBA-0070.json). Blocked until it is delivered."
+    },
+    {
+      "author": "pm",
+      "at": "2026-11-01T19:48:59Z",
+      "body": "Correction to the comment above (a shell escape mangled the path): the upstream ticket is HBA-0070 at `C:\\Users\\ShadowEvil\\source\\Helbreath-SDL\\hba-lib\\.claude\\tickets\\HBA-0070.json`."
+    }
+  ]
+}

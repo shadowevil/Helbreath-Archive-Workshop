@@ -12,7 +12,7 @@ Always true, without opening anything: the server is loopback-only (`127.0.0.1`,
 ## Contents (open the one file you need)
 
 - `hba-workbench-mcp/connect-modes-workflow.md` - §1 connect/register/launch, §2 Observe vs Full modes, §4 the perceive-edit-save loop; read when connecting, launching, or unsure of the mode or the working order.
-- `hba-workbench-mcp/tools-observe.md` - §3 result shapes and the Observe tool table (read, navigate, open/close/reload/quit, keys list/add, screenshot, animation); read for the args of a read-only tool.
+- `hba-workbench-mcp/tools-observe.md` - §3 result shapes and the Observe tool table (read, navigate, open/close/reload/quit, keys list/add, screenshot, animation, audio); read for the args of a read-only tool.
 - `hba-workbench-mcp/tools-full.md` - §3 the Full tool table (frames, entries, save, extract, keys, split, settings); read for the args of a tool that edits, writes or deletes.
 - `hba-workbench-mcp/gotchas-saving.md` - §5 never kill, atomic save scope, save replies, refused (corrupt-entry) saves, unreadable entries, compression level, no save-as; read before saving, quitting or recovering from a failed save.
 - `hba-workbench-mcp/gotchas-keys.md` - §5 encrypted archives and the instance key store; read before opening an encrypted archive or touching keys.
