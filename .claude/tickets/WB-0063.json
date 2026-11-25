@@ -1,7 +1,7 @@
 {
   "id": "WB-0063",
   "summary": "Adopt hba-lib whiteout entries (bc2d251): skip them in payload loops, show and refuse them cleanly, confirm one writer per archive",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "ui",
   "target_patch": "next",
@@ -10,9 +10,11 @@
   ],
   "author": "pm",
   "created": "2026-11-25T03:58:25Z",
-  "updated": "2026-11-25T15:27:34Z",
+  "updated": "2026-11-25T15:33:01Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "8a447e0"
+    ],
     "files": [
       "src/Hba.Workbench/ArchiveFingerprint.cs:25",
       "src/Hba.Workbench/Automation/ArchiveExtractor.cs",
