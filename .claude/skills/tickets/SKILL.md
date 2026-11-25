@@ -16,7 +16,7 @@ and versions. The project owns its board: its tickets, `config.json`, tags and r
 
 | setting | this project |
 |---|---|
-| Ticket system version | 1.5.2 (tag `tickets-v1.5.2`; recorded 2026-11-01, WB-0059) |
+| Ticket system version | 1.5.4 (tag `tickets-v1.5.4`; recorded 2026-11-24, one-click update) |
 | CLI | `python src/tools/tickets/tickets.py` |
 | Store | `.claude/tickets/` (`config.json` for the id prefix `WB-`, first number, name, viewer port and tag groups (none set here); `tags.json`, the tag store of numbered tags; `ticket.schema.json` for fields and enums) |
 | Store, absolute (for replies to a peer) | `C:\Users\ShadowEvil\source\Helbreath-SDL\hba-workshop\.claude\tickets\` |

@@ -1,0 +1,24 @@
+{
+  "id": "WB-0063",
+  "summary": "Adopt hba-lib whiteout entries (bc2d251): skip them in payload loops, show and refuse them cleanly, confirm one writer per archive",
+  "status": "open",
+  "severity": "medium",
+  "owner_area": "ui",
+  "target_patch": "next",
+  "tags": [
+    17
+  ],
+  "author": "pm",
+  "created": "2026-11-25T03:58:25Z",
+  "updated": "2026-11-25T03:58:25Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/ArchiveFingerprint.cs:25",
+      "src/Hba.Workbench/Automation/ArchiveExtractor.cs",
+      "src/Hba.Workbench/ArchiveTree.cs:28"
+    ],
+    "tickets": []
+  },
+  "body": "hba-lib master bc2d251 (2026-11-24) adds whiteout entries and Hba.Core.MountStack. The Workbench builds clean against it, with 286/286 tests passing (measured). No archive we have holds a whiteout yet, so no runtime check exists.\n\n**What changed upstream:**\n- `Archive.Entries()` can return `EntryType.Whiteout` (4).\n- Reading `Entry.Raw` on a whiteout throws `InvalidDataException(\"'<path>' is a whiteout\")`.\n- `Archive.AddWhiteout(path)` adds one, and `Archive.Add` refuses whiteout entries.\n- Format minor version 1 when a whiteout is present.\n\n**Payload-reading loops to audit:** each must skip or label whiteouts.\n- `ArchiveFingerprint.cs:25`, the dirty digest: does it read Raw or only stored hashes?\n- `extract_all`: `MainWindow.Automation.cs:1186` snapshot, then `ArchiveExtractor`.\n- UI Extract Folder / Extract All (`MainWindow.EntryOps.cs:155`).\n- `KeyProbe.cs:58`, `MainWindow.Open.cs:419`, `MainWindow.axaml.cs:180`, `MainWindow.Save.cs:450/508`, and the fingerprint switch at `ArchiveFingerprint.cs:41`.\n- The viewer: selecting a whiteout must show a \"whiteout: hides <path> in lower layers\" placeholder, not \"Could not read\".\n- Edit tools: rename, replace, set_entry_text, frames and audio on a whiteout must refuse cleanly.\n- `get_entry` / `list_entries` must report `type: \"whiteout\"`.\n\n**UI:** the tree icon and label for a whiteout. `ArchiveTree.cs:28` has the type switch.\n\n**Concurrency:** one writer per archive (spec sect. 8). Confirm that `OpenArchive.Saving` serialises every save path: UI save, Save All, auto-save, MCP save_archive, finish_save and recompress.\n\n**Optional, as a separate feature if wanted:** a MountStack \"base + patch + mod\" preview, and adding whiteouts from the UI or MCP. This is the user's call.\n\n**Tests:** build a whiteout archive in a unit test with `AddWhiteout`. Check that the fingerprint, the extractor and the tree handle it.\n"
+}

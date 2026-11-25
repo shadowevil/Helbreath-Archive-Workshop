@@ -8,7 +8,7 @@ the user can see them. **Chat is still where a finding is reported; the ticket i
 `tickets` project skill (`.claude/skills/tickets/SKILL.md`) is the procedure for reading, filing, updating and
 closing; this doc holds the rules it follows. Where they differ, this doc wins.
 
-Ticket system version: **1.5.2** (Ticket Master's release, taken whole; WB-0059). Our section numbers predate the
+Ticket system version: **1.5.4** (Ticket Master's release, taken whole; one-click update by the user, 2026-11-24). Our section numbers predate the
 release template and are ours to keep: its sect. 5a is our sect. 6, its sect. 6 our sect. 7, its sect. 7 our
 sect. 8. The skill names the sections it relies on, and its Settings "Rules doc" row maps each name to our number.
 
@@ -233,8 +233,8 @@ python src/tools/tickets/author.py comment <id> --author pm --body-file <file, o
 ## 4. The viewer
 
 ```
-python src/tools/tickets/serve.py                  ensure it is running, bound to 127.0.0.1; prints the URL
-python src/tools/tickets/serve.py --all-interfaces same, but reachable from the local network (our launch setting)
+python src/tools/tickets/serve.py                  ensure it is running, bound to 127.0.0.1 and ::1; prints the URL
+python src/tools/tickets/serve.py --all-interfaces same, bound to 0.0.0.0 and ::, reachable from the local network (our launch setting)
 python src/tools/tickets/serve.py --stop           stop the recorded server
 python src/tools/tickets/serve.py --foreground     run in this console, Ctrl+C to stop
 ```
@@ -249,6 +249,9 @@ python src/tools/tickets/serve.py --foreground     run in this console, Ctrl+C t
   `--all-interfaces`** so a phone or PC on the local network can open it (user, 2026-11-01: "Yes - local
   network only"). It then prints `http://127.0.0.1:18490/` and one `http://<LAN IPv4>:18490/` per private
   address, the default-route adapter first. Local network only: never forward or expose the port beyond it.
+  **From 1.5.3 it also listens on IPv6** (`::1`, or `::` with `--all-interfaces`), so `http://localhost:18490/` works
+  in browsers that resolve localhost to `::1` first (the Claude in-app browser). Where IPv6 is unavailable that
+  listener is skipped with a line in the log. Printed URLs, the health check and `--stop` use `127.0.0.1`.
 - **In a Claude session it runs as a background task**, so the user can see it running: `serve.py --stop`
   (clears a detached one), then `python -u src/tools/tickets/serve.py --foreground --all-interfaces` with
   run-in-background.
@@ -281,20 +284,27 @@ python src/tools/tickets/serve.py --foreground     run in this console, Ctrl+C t
   404 - no directory listing and no path traversal (a path is matched exactly, never joined). It sends a
   Content-Security-Policy allowing scripts only from itself, and never a CORS header. Ticket bodies are sanitised to HTML only: scripts, SVG and MathML are stripped.
 - **The one-click update** (1.5.0; the source's `docs/upgrading/self-update.md`). With `update_source` set, the
-  page shows a badge, "Update x.y.z", when a newer release is tagged there; a click shows its changelog and asks
-  to confirm. The update exports the release from its tag, checks every file against its manifest, merges the
+  page shows a badge, "Update x.y.z", at the right of the status bar when a newer release is tagged there; a
+  click shows its changelog and asks to confirm. **The user clicks it; no agent applies an update** (an agent
+  tells the user one is waiting). The update exports the release from its tag with that tag's own `release.py`,
+  checks every file against its manifest, merges the
   schema (our `x-project-owned` values kept; a local edit elsewhere stops it), backs up, replaces the tool
   files and the schema, runs `validate` and restarts the viewer (keeping `--all-interfaces`); any failure puts
   the backup back. The skill, the hooks and this doc are only staged in `build/tickets/staged/<version>/` for
   review, and nothing is committed: the PM reviews and commits. The one POST, `/api/update/apply`, is accepted
-  only from this PC, with `Host` and `Origin` naming `127.0.0.1:18490`, `localhost:18490` or
-  `[::1]:18490` and the page's token (made at start, memory only, never given to a LAN client); anything else
-  is 403. Without `update_source` there is no badge and the POST is always 403. Any local process can read the
-  token, so "no agent applies it" (section 7) is our rule, not a technical barrier. The ticket data stays
+  only from this PC (a loopback client, `127.0.0.1` or `::1`), with `Host` and `Origin` naming `127.0.0.1:18490`,
+  `localhost:18490` or `[::1]:18490` and the page's token (made at start, memory only, never given to a LAN
+  client); anything else is 403. Without `update_source` there is no badge and the POST is always 403. "From this
+  PC", not "from a browser": any local process can read the token, and all it can do is install the latest tagged
+  release, so "no agent applies it" (section 7) is our rule, not a technical barrier. The ticket data stays
   read-only: the page cannot edit a ticket. A `serve.py` start after an update that was cut off part-way puts
   the backup back first.
 - **After an update the viewer restarts detached**, without `--foreground`, so the session's background viewer
   task ends. Run `serve.py --stop`, then restart it as the background task above (with `--all-interfaces`).
+- **The status bar** (1.5.3), fixed to the bottom: on the left "Refreshed <time>" (the last successful load or live
+  event) and "Last ticket update <time>" (the newest `updated`, in local time); it turns red with the reason while
+  `/api/tickets` cannot be reached or the live stream is down. On the right the installed version, then "current"
+  or the "Update x.y.z" button (a page on this PC only; a LAN page shows the version alone).
 - **Live updates**: `/api/events` is a server-sent-events stream. Each open page's stream checks the ticket
   folder every second (a digest of file names, sizes and mtimes) and pushes a `tickets` event on connect and
   on every change; the page reloads when the version differs from the one it holds. The refresh icon turns
