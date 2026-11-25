@@ -37,6 +37,7 @@ public sealed class TreeNode : INotifyPropertyChanged
 
     public bool IsFolder => Entry is null;
     public bool IsFrame => FrameIndex >= 0;
+    public bool IsWhiteout => Entry is { Type: EntryType.Whiteout }; // drawn dimmed and struck through
 
     public bool IsExpanded
     {

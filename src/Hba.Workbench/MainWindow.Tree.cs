@@ -251,8 +251,11 @@ public partial class MainWindow
         var menu = new ContextMenu();
         if (node.Entry is { } entry)
         {
-            menu.Items.Add(Mi("Replace...", () => ReplaceEntry(node)));
-            menu.Items.Add(Mi("Extract...", () => ExtractEntry(node)));
+            if (!Whiteouts.Is(entry)) // a whiteout has no content to replace or extract
+            {
+                menu.Items.Add(Mi("Replace...", () => ReplaceEntry(node)));
+                menu.Items.Add(Mi("Extract...", () => ExtractEntry(node)));
+            }
             menu.Items.Add(Mi("Rename...", () => RenameNode(node)));
 
             // Image tools: auto-detect frame rectangles from the pixels, and batch pivot edits

@@ -97,7 +97,7 @@ public sealed record SaveOutcome(
 public sealed record EntryDetail(
     EntryInfo Info, string? Text, IReadOnlyList<FrameInfo>? Frames,
     bool? Truncated = null, int? TotalChars = null, int? TextOffset = null, int? NextOffset = null,
-    AudioDetail? Audio = null);
+    AudioDetail? Audio = null, string? Note = null);
 
 // get_entry's audio block (WB-0060). StoredAs is "audio" for an Audio entry, "data" for a Data entry whose
 // bytes AudioProbe recognised. DurationSec is null when the header does not give it cheaply.

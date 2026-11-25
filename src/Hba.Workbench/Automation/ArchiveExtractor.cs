@@ -13,7 +13,8 @@ namespace Hba.Workbench;
 // decode + write work is spread over a few workers (Raw reads are concurrent-safe in Hba.Core).
 public static class ArchiveExtractor
 {
-    public sealed record Result(int Count, int Images, string? Error);
+    // SkippedWhiteouts: whiteout entries have no content, so no file is written for them (WB-0063).
+    public sealed record Result(int Count, int Images, string? Error, int SkippedWhiteouts = 0);
 
     // imageDims returns the pixel size when the entry is re-encoded as an image, null when its raw
     // bytes are written as they are. encode turns RGBA into the named image format.
@@ -27,7 +28,7 @@ public static class ArchiveExtractor
         {
             return new Result(0, 0, null);
         }
-        int count = 0, images = 0;
+        int count = 0, images = 0, whiteouts = 0;
         string? error = null;
         var madeDirs = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
         string rootFull = Path.GetFullPath(destDir);
@@ -47,6 +48,12 @@ public static class ArchiveExtractor
                         return;
                     }
                     var e = entries[i];
+                    if (e.Type == EntryType.Whiteout)
+                    {
+                        // Reading Raw on a whiteout throws; it hides a path in lower layers and holds nothing to write.
+                        Interlocked.Increment(ref whiteouts);
+                        continue;
+                    }
                     try
                     {
                         byte[] bytes;
@@ -88,7 +95,7 @@ public static class ArchiveExtractor
                 }
             });
 
-        return new Result(count, images, error);
+        return new Result(count, images, error, whiteouts);
     }
 
     // Maps an entry path to its file under the destination folder, or throws when it would land outside

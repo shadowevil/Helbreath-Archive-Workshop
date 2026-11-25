@@ -69,6 +69,11 @@ public partial class MainWindow
         {
             return;
         }
+        if (Whiteouts.Refuse(entry, "extract") is { } whiteout)
+        {
+            StatusText.Text = whiteout;
+            return;
+        }
 
         if (IsExtractableImage(entry, out int w, out int h))
         {
@@ -150,12 +155,18 @@ public partial class MainWindow
         string imgFmt = BitmapUtil.NormalizeImageFormat(_settings.ExtractImageFormat);
         int count = 0;
         int images = 0;
+        int whiteouts = 0;
         try
         {
             foreach (var e in owner.Archive.Entries())
             {
                 if (prefix.Length > 0 && !e.Path.StartsWith(prefix))
                 {
+                    continue;
+                }
+                if (Whiteouts.Is(e))
+                {
+                    whiteouts++; // a marker with no content: no file is written for it
                     continue;
                 }
                 if (!_open.Contains(owner))
@@ -193,7 +204,8 @@ public partial class MainWindow
             StatusText.Text = $"Extract failed after {count} entries: {ex.Message}";
             return;
         }
-        StatusText.Text = $"Extracted {count} entries ({images} images as {imgFmt.ToUpperInvariant()}) to {outRoot}";
+        StatusText.Text = $"Extracted {count} entries ({images} images as {imgFmt.ToUpperInvariant()}) to {outRoot}"
+            + (whiteouts == 0 ? "" : $"; skipped {whiteouts} whiteout{(whiteouts == 1 ? "" : "s")}");
     }
 
     private async void RenameNode(TreeNode node)
@@ -435,6 +447,11 @@ public partial class MainWindow
     {
         if (node.Owner is not { } owner || node.Entry is not { } entry)
         {
+            return;
+        }
+        if (Whiteouts.Refuse(entry, "replace") is { } whiteout)
+        {
+            StatusText.Text = whiteout;
             return;
         }
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions

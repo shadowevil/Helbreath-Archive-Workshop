@@ -117,7 +117,7 @@
                 <StackPanel Orientation="Vertical" Spacing="0">
                   <Rectangle Height="2" RadiusX="1" RadiusY="1" Fill="{DynamicResource HbaAccentBrush}"
                              IsVisible="{Binding DropAbove}" IsHitTestVisible="False" />
-                  <StackPanel Orientation="Horizontal" Spacing="6">
+                  <StackPanel Orientation="Horizontal" Spacing="6" Classes.whiteout="{Binding IsWhiteout}">
                     <Image Source="{Binding Icon}" Width="15" Height="15" />
                     <TextBlock Text="{Binding Name}" FontSize="12" VerticalAlignment="Center" />
                   </StackPanel>
