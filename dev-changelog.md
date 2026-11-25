@@ -1,4 +1,32 @@
-﻿## Sound files of every common type play in the Workbench
+﻿## Archives with whiteout entries open, show and save cleanly
+
+### UI
+
+**Added**
+- `Whiteouts.Is` / `Whiteouts.Refuse(entry, action)`: the shared guard and refusal text for hba-lib `EntryType.Whiteout` (bc2d251); `TreeNode.IsWhiteout` dims and strikes the tree row (WB-0063).
+
+**Changed**
+- The viewer shows a whiteout as a "Whiteout: hides <path> in lower layers" placeholder, never a read error (`CurrentEntryReadError` stays null); Extract and Replace refuse it and are hidden in its menu (WB-0063).
+- Extract Folder / Extract All skip whiteouts and report how many. Rename (Hba.Core `Move` only repaths), delete and Add File over a whiteout's path stay allowed (WB-0063).
+- Audited: the dirty fingerprint hashes path, type and `ContentHash` (no `Raw`), and the key probe, open, status and save code read sizes only; every save path is serialised through `SaveArchiveAsync`'s `Saving` guard, `finish_save` through `_savesInFlight` (WB-0063).
+
+### Automation
+
+**Added**
+- `list_entries` / `get_entry` report `type: "Whiteout"`; `get_entry` adds a `note` and returns no text, frames or audio (WB-0063).
+- `extract_all` skips whiteouts (`ArchiveExtractor` `SkippedWhiteouts`) and says "Skipped N whiteouts (no content)." (WB-0063).
+
+**Changed**
+- `get_frames`, the frame and pivot tools (`center_pivot`, `distribute_pivots` included), `set_entry_text`, `replace_entry` and `extract_entry` refuse a whiteout with `{ok:false, error}` naming it (WB-0063).
+
+### Test
+
+**Added**
+- WB-0063 verified over MCP on an hbacs-built archive with three whiteouts: listing, viewing, every refusal, extract skip, rename/delete/add-over, and save and reopen. 296 unit tests (`WhiteoutTests`, `WhiteoutAutomationTests`).
+
+Summary: UI, Automation and Test: hba-lib whiteout entries are shown, refused for content edits and skipped by extracts, with no path that reads their missing content. (2026-11-25)
+
+## Sound files of every common type play in the Workbench
 
 ### UI
 

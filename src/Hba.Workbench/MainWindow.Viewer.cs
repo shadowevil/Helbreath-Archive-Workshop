@@ -207,6 +207,15 @@ public partial class MainWindow
         _readError = null;
         BreadcrumbActions.Content = null;
 
+        if (Whiteouts.Is(entry))
+        {
+            // Nothing to read or decode: a marker, not a failure (CurrentEntryReadError stays null).
+            _currentViewTask = System.Threading.Tasks.Task.CompletedTask;
+            ShowPlaceholder($"Whiteout: hides {entry.Path} in lower layers");
+            StatusText.Text = $"{entry.Path} is a whiteout";
+            return;
+        }
+
         if (entry.IsMaterialized)
         {
             // Already in memory: nothing to decode, so build the view now (edits rebuild this way).
@@ -343,6 +352,10 @@ public partial class MainWindow
     // it. Reads only the entry; touches no UI or window state.
     private static DecodedView DecodeForView(Entry entry)
     {
+        if (Whiteouts.Is(entry))
+        {
+            return new DecodedView(null, null); // no payload to decode (ShowEntry shows the placeholder itself)
+        }
         byte[]? raw = entry.Raw;
         raw ??= entry.Raw; // guard kept from the upstream race WB-0041 (hba-lib now never returns null)
         if (entry.Type == EntryType.Audio)

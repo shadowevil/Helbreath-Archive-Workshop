@@ -88,7 +88,9 @@ public partial class MainWindow : IAutomationHost
         IReadOnlyList<FrameInfo>? frames = e.Type == EntryType.Spritesheet && e.Sheet is { } sheet
             ? sheet.Frames.Select((f, i) => new FrameInfo(i, f.X, f.Y, f.W, f.H, f.PivotX, f.PivotY)).ToList()
             : null;
-        return new EntryDetailResult(new EntryDetail(Describe(e), text, frames, truncated, total, textOffset, next, DescribeAudio(e)), null);
+        // A whiteout has no payload: ok, no text/frames/audio, and a note saying what it is (WB-0063).
+        string? note = Whiteouts.Is(e) ? $"'{e.Path}' is a whiteout: it hides that path in lower layers and has no content." : null;
+        return new EntryDetailResult(new EntryDetail(Describe(e), text, frames, truncated, total, textOffset, next, DescribeAudio(e), note), null);
     });
 
     public Task<FramesResult> GetFramesAsync(string? path, string? archive = null) => OnUi(() =>
@@ -102,6 +104,10 @@ public partial class MainWindow : IAutomationHost
             return new FramesResult(false, lookupError ?? (path is null
                 ? "no entry on screen - select a spritesheet or pass 'path'."
                 : $"no entry at '{path}'."), null);
+        }
+        if (Whiteouts.Refuse(e, "read frames from") is { } whiteout)
+        {
+            return new FramesResult(false, whiteout, null);
         }
         if (e is not { Type: EntryType.Spritesheet, Sheet: { } sheet })
         {
@@ -483,6 +489,10 @@ public partial class MainWindow : IAutomationHost
     // load is unloaded again, as the viewer does, unless the entry was already resident or is on screen.
     private AudioDetail? DescribeAudio(Entry e)
     {
+        if (e.Type == EntryType.Whiteout)
+        {
+            return null; // no payload to probe (Raw would throw)
+        }
         if (e.Type == EntryType.Audio && e.Audio is { } m)
         {
             double? dur = m.SampleRate > 0 && m.FrameCount > 0 ? (double)m.FrameCount / m.SampleRate : null;
@@ -691,6 +701,10 @@ public partial class MainWindow : IAutomationHost
         {
             return new ActionResult(false, extracting);
         }
+        if (Whiteouts.Refuse(hit.Entry, "edit") is { } whiteout)
+        {
+            return new ActionResult(false, whiteout);
+        }
         int i = index ?? (_currentCanvas?.SelectedIndex ?? -1);
         if (i < 0)
         {
@@ -715,6 +729,10 @@ public partial class MainWindow : IAutomationHost
         if (ExtractingRefusal(hit.Owner) is { } extracting)
         {
             return new FramesResult(false, extracting, null);
+        }
+        if (Whiteouts.Refuse(hit.Entry, "edit") is { } whiteout)
+        {
+            return new FramesResult(false, whiteout, null);
         }
         var (ok, msg) = DistributePivotsCore(hit.Entry, hit.Owner, anchor, fromY, toY, horizontal, constantX, fromX, toX, easing);
         if (!ok)
@@ -881,6 +899,10 @@ public partial class MainWindow : IAutomationHost
         {
             return new ActionResult(false, extracting);
         }
+        if (Whiteouts.Refuse(hit.Entry, "edit") is { } whiteout)
+        {
+            return new ActionResult(false, whiteout);
+        }
         var (ok, msg) = op(hit.Entry, hit.Owner);
         await CurrentViewTask; // the op may have rebuilt the viewer via ShowEntry
         return new ActionResult(ok, msg);
@@ -899,6 +921,10 @@ public partial class MainWindow : IAutomationHost
         if (ExtractingRefusal(hit.Owner) is { } extracting)
         {
             return new ActionResult(false, extracting);
+        }
+        if (Whiteouts.Refuse(hit.Entry, "set as text") is { } whiteout)
+        {
+            return new ActionResult(false, whiteout);
         }
         if (hit.Entry.Type != EntryType.Data)
         {
@@ -981,6 +1007,10 @@ public partial class MainWindow : IAutomationHost
             return new ActionResult(false, extracting);
         }
         var entry = hit.Entry;
+        if (Whiteouts.Refuse(entry, "replace") is { } whiteout)
+        {
+            return new ActionResult(false, whiteout);
+        }
         byte[] bytes;
         try { bytes = System.IO.File.ReadAllBytes(sourceFilePath); }
         catch (Exception ex) { return new ActionResult(false, $"could not read source file: {ex.Message}"); }
@@ -1131,6 +1161,10 @@ public partial class MainWindow : IAutomationHost
             return new ActionResult(false, lookupError ?? $"no entry found at '{path}'.");
         }
         var entry = hit.Entry;
+        if (Whiteouts.Refuse(entry, "extract") is { } whiteout)
+        {
+            return new ActionResult(false, whiteout);
+        }
         if (DestPath.PrepareFile(destFile, "destFile") is { } badDest)
         {
             return new ActionResult(false, badDest);
@@ -1202,9 +1236,10 @@ public partial class MainWindow : IAutomationHost
         {
             owner.Extracting = false;
         }
+        string skipped = r.SkippedWhiteouts > 0 ? $" Skipped {r.SkippedWhiteouts} whiteout{(r.SkippedWhiteouts == 1 ? "" : "s")} (no content)." : "";
         return r.Error is not null
             ? new ActionResult(false, $"extract failed after {r.Count} entries: {r.Error}")
-            : new ActionResult(true, $"Extracted {r.Count} entries ({r.Images} images as {imgFmt.ToUpperInvariant()}) to {destDir}.");
+            : new ActionResult(true, $"Extracted {r.Count} entries ({r.Images} images as {imgFmt.ToUpperInvariant()}) to {destDir}.{skipped}");
     });
 
     // set_split: the archive's pending split policy, through the same ApplySplitPolicy the Tools >

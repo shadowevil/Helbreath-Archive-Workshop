@@ -257,7 +257,7 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "get_entry",
-            "Get one entry's details by full archive path. 'archive' (full path or base name) picks the archive; without it the path must exist in exactly one open archive, else the call is refused naming them. Set includeText=true to also return decoded text for data/json entries: at most 'maxChars' (default 200000) UTF-16 characters starting at 'offset' (default 0), with 'truncated' (text remains after this slice), 'totalChars', 'textOffset' and, when truncated, 'nextOffset' to resume from. Read a long text by repeating with offset=nextOffset. The text carries no in-band marker. Spritesheet entries include their frame table.",
+            "Get one entry's details by full archive path. A whiteout entry (type Whiteout) answers ok with a 'note' and no text, frames or audio: it hides that path in lower layers and has no content. 'archive' (full path or base name) picks the archive; without it the path must exist in exactly one open archive, else the call is refused naming them. Set includeText=true to also return decoded text for data/json entries: at most 'maxChars' (default 200000) UTF-16 characters starting at 'offset' (default 0), with 'truncated' (text remains after this slice), 'totalChars', 'textOffset' and, when truncated, 'nextOffset' to resume from. Read a long text by repeating with offset=nextOffset. The text carries no in-band marker. Spritesheet entries include their frame table.",
             new
             {
                 type = "object",
@@ -1028,7 +1028,7 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "extract_all",
-            "Extract an entire archive to a folder on disk (images re-encoded in the configured format). 'archive' picks which open archive; omit for the active one. The work runs off the UI thread so the app stays responsive, but the reply is still sent only when it finishes: a very large archive can outlast your client's tool timeout (the extract keeps going). Refused while a save of that archive is writing.",
+            "Extract an entire archive to a folder on disk (images re-encoded in the configured format). Whiteout entries have no content and are skipped (the message says how many). 'archive' picks which open archive; omit for the active one. The work runs off the UI thread so the app stays responsive, but the reply is still sent only when it finishes: a very large archive can outlast your client's tool timeout (the extract keeps going). Refused while a save of that archive is writing.",
             new { type = "object", properties = new { destDir = new { type = "string", description = "Required. Absolute output folder; created (with any missing parents) if absent." }, archive = new { type = "string" } }, required = new[] { "destDir" } },
             IntegrationMode.Full,
             async a => { string? dd = Str(a, "destDir"); return dd is null ? ToolResult.Err("'destDir' is required.") : AsResult(await _host.ExtractAllAsync(Str(a, "archive"), dd)); }));

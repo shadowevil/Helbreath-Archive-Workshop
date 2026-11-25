@@ -28,6 +28,15 @@
       <Setter Property="TextElement.Foreground" Value="#FF6B6B" />
     </Style>
 
+    <!-- A whiteout's tree row: dimmed and struck through (it marks a path as deleted) -->
+    <Style Selector="StackPanel.whiteout">
+      <Setter Property="Opacity" Value="0.55" />
+    </Style>
+    <Style Selector="StackPanel.whiteout > TextBlock">
+      <Setter Property="TextDecorations" Value="Strikethrough" />
+      <Setter Property="FontStyle" Value="Italic" />
+    </Style>
+
     <!-- Title-bar menu: flat top-level item that blends into the header -->
     <Style Selector="Menu > MenuItem">
       <Setter Property="Padding" Value="9,0" />

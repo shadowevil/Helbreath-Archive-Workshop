@@ -1,4 +1,15 @@
-﻿## Sound files of every common type play in the Workbench
+﻿## Archives with whiteout entries open, show and save cleanly
+
+**Added**
+- Archives containing whiteouts (entries that hide a path in lower layers) open and save cleanly.
+- A whiteout appears dimmed and struck through in the explorer, and selecting it explains what it hides.
+
+**Changed**
+- Whiteouts cannot be replaced, extracted or edited, and say why; they can still be renamed or deleted, and adding a file at a whiteout's path replaces it. Extract All skips whiteouts and says how many.
+
+Summary: The Workbench understands hba-lib's whiteout entries: it shows them, refuses edits that need content, and skips them when extracting. (2026-11-25)
+
+## Sound files of every common type play in the Workbench
 
 **Added**
 - The audio player plays WAV, MP3, Ogg Vorbis, Ogg Opus, FLAC, M4A/AAC and WMA, recognised from the file itself, including sounds stored as plain data. A format it cannot play says why.
