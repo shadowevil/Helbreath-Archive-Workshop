@@ -61,13 +61,21 @@ public interface IAutomationHost
     Task<ActionResult> UndoAsync();
     Task<ActionResult> RedoAsync();
     Task<ActionResult> SetEntryTextAsync(string path, string text, string? archive = null);
-    Task<ActionResult> AddFileAsync(string entryPath, string sourceFilePath, string? archivePath);
-    Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath, string? archive = null);
+    // framesJsonFile (WB-0065): optional frame-data JSON, parsed before anything changes; null = plain add/replace.
+    Task<ActionResult> AddFileAsync(string entryPath, string sourceFilePath, string? archivePath, string? framesJsonFile = null);
+    Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath, string? archive = null, string? framesJsonFile = null);
     Task<ActionResult> RenameEntryAsync(string oldPath, string newPath, string? archive = null);
     Task<ActionResult> DeleteEntryAsync(string path, string? archive = null);
     Task<SaveReport> SaveAsync(string? archivePath, bool recompress);
-    Task<ActionResult> ExtractEntryAsync(string path, string destFile, string? format, string? archive = null);
-    Task<ActionResult> ExtractAllAsync(string? archivePath, string destDir);
+    Task<ActionResult> ExtractEntryAsync(string path, string destFile, string? format, string? archive = null, bool framesJson = false);
+    Task<ActionResult> ExtractAllAsync(string? archivePath, string destDir, bool framesJson = false);
+
+    // Clipboard (WB-0065; Full mode: it writes the user's system clipboard, and reads it back).
+    // path null = the entry on screen. CopyFrame index null = the selected frame (refused when none).
+    Task<ActionResult> CopyEntryAsync(string? path, string? archive = null);
+    Task<ActionResult> CopyFrameAsync(int? index, string? path, string? archive = null);
+    Task<ActionResult> CopyFramesJsonAsync(string? path, string? archive = null);
+    Task<ClipboardResult> GetClipboardAsync();
     Task<ActionResult> SetSplitAsync(string archive, int partSizeMB);
     Task<ActionResult> SetSettingAsync(string key, string value);
 }

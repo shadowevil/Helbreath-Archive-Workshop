@@ -1,0 +1,21 @@
+{
+  "id": "WB-0068",
+  "summary": "get_clipboard omits text/textLength/textSha256 when withheld instead of returning null as the spec says",
+  "status": "in_review",
+  "severity": "low",
+  "owner_area": "automation",
+  "target_patch": "next",
+  "tags": [],
+  "author": "test",
+  "created": "2026-12-08T22:24:25Z",
+  "updated": "2026-12-08T22:25:45Z",
+  "links": {
+    "commits": [],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "WB-0064"
+    ]
+  },
+  "body": "Found verifying WB-27 (Debug build, Full mode, port 4010).\n\n**Measured.** The tool spec (`hba-workbench-mcp/tools-full.md`, `get_clipboard`) says that for withheld text `text`, `textLength` and `textSha256` are null. The reply for foreign text (PowerShell `Set-Clipboard -Value 'wb27-foreign-probe'`) is `{ok:true, formats:[\"DataObject\",\"CF_UNICODETEXT\",\"Ole Private Data\",\"CF_LOCALE\",\"CF_TEXT\",\"CF_OEMTEXT\"], textTruncated:false, textWithheld:true}`: the three fields are absent, not null. The same holds for `imageWidth` etc. on a text-only clipboard. Withholding itself works.\n\n**Done when.** Either the reply carries explicit `null` for those fields, or the spec says they are omitted when not available.\n"
+}

@@ -930,7 +930,7 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "add_file",
-            "Add a file from disk into an archive at entryPath (reads sourceFilePath). Known image files (png/webp/bmp/jpg/gif) are decoded to a straight-alpha RGBA Image entry so they render and can be sliced with auto_rectangle; other files are stored as raw Data. 'archive' picks which open archive; omit for the active one. Overwrites an existing entry at that path.",
+            "Add a file from disk into an archive at entryPath (reads sourceFilePath). Known image files (png/webp/bmp/jpg/gif) are decoded to a straight-alpha RGBA Image entry so they render and can be sliced with auto_rectangle; other files are stored as raw Data. Optional 'framesJsonFile' (explicit; off by default) also gives the new image a frame table from a frame-data JSON, promoting it to a spritesheet; the JSON is parsed first and a bad file, or a non-image source, refuses the add with nothing changed. 'archive' picks which open archive; omit for the active one. Overwrites an existing entry at that path.",
             new
             {
                 type = "object",
@@ -939,6 +939,7 @@ public sealed class IntegrationController : IDisposable
                     entryPath = new { type = "string", description = "Destination path inside the archive." },
                     sourceFilePath = new { type = "string", description = "Absolute path of the file on disk to read." },
                     archive = new { type = "string", description = "Full path or base name of the target archive; omit for active." },
+                    framesJsonFile = FramesJsonFileProp,
                 },
                 required = new[] { "entryPath", "sourceFilePath" },
             },
@@ -946,18 +947,18 @@ public sealed class IntegrationController : IDisposable
             async a =>
             {
                 string? ep = Str(a, "entryPath"); string? sp = Str(a, "sourceFilePath");
-                return ep is null || sp is null ? ToolResult.Err("'entryPath' and 'sourceFilePath' are required.") : AsResult(await _host.AddFileAsync(ep, sp, Str(a, "archive")));
+                return ep is null || sp is null ? ToolResult.Err("'entryPath' and 'sourceFilePath' are required.") : AsResult(await _host.AddFileAsync(ep, sp, Str(a, "archive"), Str(a, "framesJsonFile")));
             }));
 
         _registry.Register(new ToolDef(
             "replace_entry",
-            "Replace an existing entry's content in place from a file on disk (images/spritesheets decode the file to RGBA and update dimensions; other types take the raw bytes). If several open archives hold the path, pass 'archive' (full path or base name) or the call is refused naming them.",
-            new { type = "object", properties = new { path = new { type = "string" }, sourceFilePath = new { type = "string" }, archive = ArchiveProp }, required = new[] { "path", "sourceFilePath" } },
+            "Replace an existing entry's content in place from a file on disk (images/spritesheets decode the file to RGBA and update dimensions; other types take the raw bytes). Undoable (one step). Optional 'framesJsonFile' also sets the frame table from a frame-data JSON (explicit; off by default, image/spritesheet entries only). If several open archives hold the path, pass 'archive' (full path or base name) or the call is refused naming them.",
+            new { type = "object", properties = new { path = new { type = "string" }, sourceFilePath = new { type = "string" }, framesJsonFile = FramesJsonFileProp, archive = ArchiveProp }, required = new[] { "path", "sourceFilePath" } },
             IntegrationMode.Full,
             async a =>
             {
                 string? path = Str(a, "path"); string? sp = Str(a, "sourceFilePath");
-                return path is null || sp is null ? ToolResult.Err("'path' and 'sourceFilePath' are required.") : AsResult(await _host.ReplaceEntryAsync(path, sp, Str(a, "archive")));
+                return path is null || sp is null ? ToolResult.Err("'path' and 'sourceFilePath' are required.") : AsResult(await _host.ReplaceEntryAsync(path, sp, Str(a, "archive"), Str(a, "framesJsonFile")));
             }));
 
         _registry.Register(new ToolDef(
@@ -1007,7 +1008,7 @@ public sealed class IntegrationController : IDisposable
 
         _registry.Register(new ToolDef(
             "extract_entry",
-            "Extract one entry to a file on disk (pass 'archive' when several open archives hold the path). BOTH 'path' (the entry) and 'destFile' (the output) are required. Missing parent folders of destFile are created. Images/spritesheets are re-encoded (format inferred from destFile's extension, or 'format' png/webp); other types are written raw.",
+            "Extract one entry to a file on disk (pass 'archive' when several open archives hold the path). BOTH 'path' (the entry) and 'destFile' (the output) are required. Missing parent folders of destFile are created. Images/spritesheets are re-encoded (format inferred from destFile's extension, or 'format' png/webp); other types are written raw. Optional 'framesJson':true also writes the frame table beside the image as '<destFile minus extension>.frames.json' (the export_frames_json shape); the message says whether it was written, and a call for an entry with no frames is not an error.",
             new
             {
                 type = "object",
@@ -1016,6 +1017,7 @@ public sealed class IntegrationController : IDisposable
                     path = new { type = "string", description = "Required. The entry path inside the archive (e.g. 'sprites/hero.spr')." }, archive = ArchiveProp,
                     destFile = new { type = "string", description = "Required. Absolute output file path; missing parent folders are created." },
                     format = new { type = "string", @enum = new[] { "png", "webp" } },
+                    framesJson = FramesJsonFlagProp,
                 },
                 required = new[] { "path", "destFile" },
             },
@@ -1023,15 +1025,57 @@ public sealed class IntegrationController : IDisposable
             async a =>
             {
                 string? path = Str(a, "path"); string? df = Str(a, "destFile");
-                return path is null || df is null ? ToolResult.Err("'path' and 'destFile' are required.") : AsResult(await _host.ExtractEntryAsync(path, df, Str(a, "format"), Str(a, "archive")));
+                return path is null || df is null ? ToolResult.Err("'path' and 'destFile' are required.") : AsResult(await _host.ExtractEntryAsync(path, df, Str(a, "format"), Str(a, "archive"), Bool(a, "framesJson") ?? false));
             }));
 
         _registry.Register(new ToolDef(
             "extract_all",
             "Extract an entire archive to a folder on disk (images re-encoded in the configured format). Whiteout entries have no content and are skipped (the message says how many). 'archive' picks which open archive; omit for the active one. The work runs off the UI thread so the app stays responsive, but the reply is still sent only when it finishes: a very large archive can outlast your client's tool timeout (the extract keeps going). Refused while a save of that archive is writing.",
-            new { type = "object", properties = new { destDir = new { type = "string", description = "Required. Absolute output folder; created (with any missing parents) if absent." }, archive = new { type = "string" } }, required = new[] { "destDir" } },
+            new { type = "object", properties = new { destDir = new { type = "string", description = "Required. Absolute output folder; created (with any missing parents) if absent." }, archive = new { type = "string" }, framesJson = FramesJsonFlagProp }, required = new[] { "destDir" } },
             IntegrationMode.Full,
-            async a => { string? dd = Str(a, "destDir"); return dd is null ? ToolResult.Err("'destDir' is required.") : AsResult(await _host.ExtractAllAsync(Str(a, "archive"), dd)); }));
+            async a => { string? dd = Str(a, "destDir"); return dd is null ? ToolResult.Err("'destDir' is required.") : AsResult(await _host.ExtractAllAsync(Str(a, "archive"), dd, Bool(a, "framesJson") ?? false)); }));
+
+        // --- clipboard (WB-0065) -------------------------------------------------------------
+        // Full mode: these write (and get_clipboard reads) the user's system clipboard, outside the app.
+        _registry.Register(new ToolDef(
+            "copy_entry",
+            "Copy an entry to the system clipboard: an image or spritesheet as a bitmap (the whole sheet; no frame data), a text/data entry as text. Anything else is refused. 'path' selects the entry; omit for the one on screen. Overwrites the clipboard; the archive is untouched. Check the result with get_clipboard.",
+            new { type = "object", properties = new { path = new { type = "string", description = "Entry path; omit for the current entry." }, archive = ArchiveProp } },
+            IntegrationMode.Full,
+            async a => AsResult(await _host.CopyEntryAsync(Str(a, "path"), Str(a, "archive")))));
+
+        _registry.Register(new ToolDef(
+            "copy_frame",
+            "Copy one spritesheet frame, cropped, to the system clipboard as a bitmap. 'index' is the frame; omit it to copy the frame selected on screen (refused when none is selected). 'path' selects the sheet; omit for the one on screen. Overwrites the clipboard; the archive is untouched. The bitmap's pixels match extract_frame's (compare via get_clipboard imageRgbaSha256).",
+            new
+            {
+                type = "object",
+                properties = new
+                {
+                    index = new { type = "integer", description = "Zero-based frame index; omit for the selected frame." },
+                    path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." }, archive = ArchiveProp,
+                },
+            },
+            IntegrationMode.Full,
+            async a => AsResult(await _host.CopyFrameAsync(Int(a, "index", 0), Str(a, "path"), Str(a, "archive")))));
+
+        _registry.Register(new ToolDef(
+            "copy_frames_json",
+            "Copy a spritesheet's frame table to the system clipboard as JSON text (the export_frames_json shape). Refused when the entry has no frames. 'path' selects the sheet; omit for the one on screen. Overwrites the clipboard; the archive is untouched.",
+            new { type = "object", properties = new { path = new { type = "string", description = "Spritesheet entry path; omit for the current entry." }, archive = ArchiveProp } },
+            IntegrationMode.Full,
+            async a => AsResult(await _host.CopyFramesJsonAsync(Str(a, "path"), Str(a, "archive")))));
+
+        _registry.Register(new ToolDef(
+            "get_clipboard",
+            "Read back the system clipboard, to verify a copy_* call: {ok, formats:[clipboard format names], text, textTruncated, textWithheld, textLength, textSha256, imageWidth, imageHeight, imageRgbaSha256}. text is returned ONLY when the Workbench made the current clipboard content; if another app wrote it, text is absent (null fields are omitted from replies) and textWithheld is true (it may be a secret). textLength and textSha256 (lowercase hex SHA-256 of the UTF-8 text) are returned only for such Workbench-made text; for withheld text they are absent too, since a hash or length of a short password gives it away. Returned text is cut at 64 KiB (textTruncated:true). imageRgbaSha256 is the lowercase hex SHA-256 of the decoded straight-alpha RGBA bytes (row-major, no padding). Full mode because it reads the system clipboard (its text is withheld unless the Workbench copied it).",
+            EmptySchema,
+            IntegrationMode.Full,
+            async _ =>
+            {
+                var c = await _host.GetClipboardAsync();
+                return c.Ok ? ToolResult.Json(c) : ToolResult.Err(c.Error ?? "could not read the clipboard.");
+            }));
 
         _registry.Register(new ToolDef(
             "set_split",
@@ -1082,6 +1126,10 @@ public sealed class IntegrationController : IDisposable
     private static bool? Bool(JsonElement a, string name) => ToolArgs.Bool(a, name);
 
     private static readonly object EmptySchema = new { type = "object", properties = new { } };
+
+    // Explicit frame-data options (WB-0065); both default off.
+    private static readonly object FramesJsonFlagProp = new { type = "boolean", description = "Also write each framed image's frame table beside it as '<name>.frames.json' (default false)." };
+    private static readonly object FramesJsonFileProp = new { type = "string", description = "Absolute path of a frame-data .json (export_frames_json shape, or a bare frames array); explicit and off by default. Parsed before anything changes." };
 
     // The optional 'archive' argument of every path-taking tool (WB-0049).
     private static readonly object ArchiveProp = new

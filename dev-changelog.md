@@ -1,4 +1,44 @@
-﻿## Archives with whiteout entries open, show and save cleanly
+﻿## Copy to the clipboard, and frame data that travels with extracts and imports
+
+### UI
+
+**Added**
+- `ClipboardImage.cs`: Win32 clipboard writer/reader. An image is written as a registered "PNG" plus CF_DIBV5 plus CF_DIB (bottom-up, straight alpha). Text is written as CF_UNICODETEXT plus CF_LOCALE, CF_TEXT and CF_OEMTEXT, so `CloseClipboard` synthesises nothing. A read prefers PNG, then CF_DIBV5, then CF_DIB, and each falls back when the one before fails to decode. Handles are freed only when `SetClipboardData` fails, `CloseClipboard` runs in a `finally`, and an `OpenClipboard` contention retry gives up after about 250 ms (WB-0064, WB-0067).
+- Own-write tracking: `GetClipboardSequenceNumber` is read as the last call before `CloseClipboard`. `ClipboardContent.FromWorkbench` is true only while it still matches, and `TextSha256`/`TextLength` are filled only then (WB-0064, review M1/N1/N2, WB-0067).
+- Entry menu "Copy" (bitmap for images and sheets, text for text entries; `ClipboardText.MayBeText` decides from the path and size alone and never reads the payload), "Copy frame" in the single-frame menu (tree and canvas), and an explicit "Copy frame data" (JSON) under All frames. Ctrl+C copies the selected entry or frame and never takes the key from a TextBox, TextEditor or TextArea (WB-0064).
+- `FrameData.cs` (window-free): `FramesSidecarPath` (`<dest minus ext>.frames.json`), `ParseFramesJson`, `CountFramesOutOfBounds`/`OutOfBoundsNote`. `WriteFramesSidecar` is thread-safe for extract_all, and `AttachFrames` is in-memory only (WB-0064).
+- Extract asks "Also export frame data?" (`ConfirmDialog.YesNo`) for a framed entry extracted as an image. Extract All / Extract Folder ask once, write a sidecar beside each framed image, and skip and count any sidecar that would overwrite another extracted file (WB-0064).
+- "Add File with frame data..." and "Replace with frame data...": the image picker, then the JSON picker. The JSON is parsed and the image decoded before anything changes, and a framed replace is one undo step (WB-0064).
+
+**Changed**
+- `ImportFramesJsonCore` uses `ParseFramesJson` plus `AttachFrames`, and all frame imports report frames that lie outside the image (they are not refused) (WB-0064).
+
+### Automation
+
+**Added**
+- Full-mode tools `copy_entry`, `copy_frame` (`index` omitted means the selected frame), `copy_frames_json` and `get_clipboard`. `get_clipboard` returns text, `textLength` and `textSha256` only for the Workbench's own copy. Foreign text is just `textWithheld:true`, with the other fields absent, and a busy clipboard gives `{ok:false,error}` (WB-0065, WB-0066, WB-0068).
+- `framesJson` on `extract_entry` and `extract_all` (`ArchiveExtractor` counts sidecars and skips colliding ones), and `framesJsonFile` on `add_file` and `replace_entry` (parsed before any change; out-of-bounds note) (WB-0065).
+
+**Fixed**
+- `replace_entry` pushes one undo step like the UI's Replace. A framed replace refreshes the tree and the animation window. A failure after the push restores the entry from that snapshot (WB-0066).
+- The copy tools are not refused during `extract_all`, since they only read (review L5).
+
+### Test
+
+**Added**
+- Verified over MCP on port 4010:
+  - Image copies match `extract_frame`/`extract_entry` pixel hashes exactly, and own text is recognised after the WB-0067 fix (3/3).
+  - Foreign text is withheld.
+  - Framed `add_file`/`replace_entry` work, with one-step undo, refusals for bad JSON, and no undo step left by a refused call.
+  - Sidecars are byte-identical to `export_frames_json`, and extract_all counts them.
+  - The out-of-bounds note appears.
+  - The four tools are hidden and refused in Observe.
+- 355 unit tests (`FrameDataTests`, `ClipboardImageTests`, `ClipboardTextTests`, `ClipboardFramesTests`).
+- Unverified, because they need mouse or keyboard input: the context menus, Ctrl+C, the Yes/No prompt and the pickers.
+
+Summary: UI, Automation and Test: copy entries, frames and frame data to the clipboard. Extract optionally writes frame-data sidecars, and Add File / Replace can explicitly take a frame-data file. (2026-12-08)
+
+## Archives with whiteout entries open, show and save cleanly
 
 ### UI
 

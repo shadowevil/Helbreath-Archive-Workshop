@@ -251,9 +251,17 @@ public partial class MainWindow
         var menu = new ContextMenu();
         if (node.Entry is { } entry)
         {
-            if (!Whiteouts.Is(entry)) // a whiteout has no content to replace or extract
+            if (!Whiteouts.Is(entry)) // a whiteout has no content to copy, replace or extract
             {
+                if (CanCopyEntry(entry))
+                {
+                    menu.Items.Add(Mi("Copy", () => CopyEntry(entry)));
+                }
                 menu.Items.Add(Mi("Replace...", () => ReplaceEntry(node)));
+                if (entry.Type is EntryType.Image or EntryType.Spritesheet)
+                {
+                    menu.Items.Add(Mi("Replace with frame data...", () => ReplaceEntryWithFrames(node)));
+                }
                 menu.Items.Add(Mi("Extract...", () => ExtractEntry(node)));
             }
             menu.Items.Add(Mi("Rename...", () => RenameNode(node)));
@@ -281,6 +289,7 @@ public partial class MainWindow
                     allFrames.Items.Add(Mi("Center pivot", () => CenterAllPivots(node)));
                     allFrames.Items.Add(Mi("Arrange / compact...", () => ArrangeFrames(node)));
                     allFrames.Items.Add(new Separator());
+                    allFrames.Items.Add(Mi("Copy frame data", () => CopyFramesJson(entry)));
                     allFrames.Items.Add(Mi("Export frame data (JSON)...", () => ExportFramesJson(node)));
                     allFrames.Items.Add(Mi("Import frame data (JSON)...", () => ImportFramesJson(node)));
                     allFrames.Items.Add(new Separator());
@@ -298,6 +307,7 @@ public partial class MainWindow
             menu.Items.Add(Mi("Recompress archive", () => RecompressOwner(node.Owner)));
             menu.Items.Add(new Separator());
             menu.Items.Add(Mi("Add File...", () => AddFile(node)));
+            menu.Items.Add(Mi("Add File with frame data...", () => AddFileWithFrames(node)));
             menu.Items.Add(Mi("New Folder...", () => NewFolder(node)));
             menu.Items.Add(Mi("Extract All...", () => ExtractFolder(node)));
             menu.Items.Add(Mi("Reveal in Explorer", () => Reveal(node)));
@@ -307,6 +317,7 @@ public partial class MainWindow
         else
         {
             menu.Items.Add(Mi("Add File...", () => AddFile(node)));
+            menu.Items.Add(Mi("Add File with frame data...", () => AddFileWithFrames(node)));
             menu.Items.Add(Mi("New Folder...", () => NewFolder(node)));
             menu.Items.Add(Mi("Extract Folder...", () => ExtractFolder(node)));
             menu.Items.Add(Mi("Rename...", () => RenameNode(node)));

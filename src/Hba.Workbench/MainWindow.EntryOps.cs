@@ -101,11 +101,13 @@ public partial class MainWindow
                 return;
             }
             string fmt = imgFile.Path.LocalPath.EndsWith(".webp", System.StringComparison.OrdinalIgnoreCase) ? "webp" : "png";
+            bool imgSidecar = await AskFramesSidecar(entry);
             try
             {
                 byte[] encoded = BitmapUtil.EncodeRgba(entry.Raw, w, h, fmt);
                 await System.IO.File.WriteAllBytesAsync(imgFile.Path.LocalPath, encoded);
-                StatusText.Text = $"Extracted {entry.Path} as {fmt.ToUpperInvariant()}";
+                StatusText.Text = $"Extracted {entry.Path} as {fmt.ToUpperInvariant()}"
+                    + SidecarNote(imgSidecar, entry, imgFile.Path.LocalPath);
             }
             catch (System.Exception ex)
             {
@@ -123,6 +125,7 @@ public partial class MainWindow
         {
             return;
         }
+        // Raw bytes, not an image: no frame-data prompt (as extract_entry and Extract All).
         try
         {
             await System.IO.File.WriteAllBytesAsync(file.Path.LocalPath, entry.Raw);
@@ -133,6 +136,26 @@ public partial class MainWindow
             // A corrupt entry, an archive closed while the picker was up, or an unwritable target.
             StatusText.Text = $"Extract failed: {ex.Message}";
         }
+    }
+
+    // Asks whether a single extract of a framed image also writes its frame data; false (without
+    // asking) for an entry with no frames. Only the image branch asks.
+    private async System.Threading.Tasks.Task<bool> AskFramesSidecar(Entry entry) =>
+        entry.Sheet is { Frames.Count: > 0 } sheet
+        && await ConfirmDialog.YesNo(this, "Export frame data",
+            $"\"{entry.Path}\" has {sheet.Frames.Count} frame{(sheet.Frames.Count == 1 ? "" : "s")}. Also export frame data?\n\n"
+            + "It is written beside the file as <name>.frames.json.");
+
+    // Writes the sidecar after a successful single extract (when asked for) and returns the status
+    // suffix that reports it.
+    private string SidecarNote(bool wanted, Entry entry, string destFile)
+    {
+        if (!wanted)
+        {
+            return "";
+        }
+        var (ok, msg) = WriteFramesSidecar(entry, destFile);
+        return ok ? $" + frame data ({System.IO.Path.GetFileName(FramesSidecarPath(destFile))})" : $"; {msg}";
     }
 
     private async void ExtractFolder(TreeNode node)
@@ -153,9 +176,38 @@ public partial class MainWindow
         string outRoot = folders[0].Path.LocalPath;
         string prefix = node.IsArchiveRoot ? "" : node.FullPath + "/";
         string imgFmt = BitmapUtil.NormalizeImageFormat(_settings.ExtractImageFormat);
+        // One question for the whole run, and only when the scope holds a framed image (the entries
+        // that get a sidecar below: same prefix and whiteout filter as the loop).
+        int framed = owner.Archive.Entries().Count(e =>
+            (prefix.Length == 0 || e.Path.StartsWith(prefix)) && !Whiteouts.Is(e)
+            && e.Sheet is { Frames.Count: > 0 } && IsExtractableImage(e, out _, out _));
+        bool sidecars = framed > 0 && await ConfirmDialog.YesNo(this, "Export frame data",
+            $"{framed} image{(framed == 1 ? "" : "s")} in this {(node.IsArchiveRoot ? "archive" : "folder")} "
+            + $"{(framed == 1 ? "has" : "have")} frames. Also export frame data?\n\n"
+            + "Each is written beside its image as <name>.frames.json.");
+        // Where an entry's file goes: images get a real extension so the extracted tree is directly viewable.
+        string DestFor(Entry e)
+        {
+            string rel = prefix.Length > 0 ? e.Path.Substring(prefix.Length) : e.Path;
+            if (IsExtractableImage(e, out _, out _))
+            {
+                rel = rel + "." + imgFmt;
+            }
+            return System.IO.Path.GetFullPath(System.IO.Path.Combine(outRoot, rel.Replace('/', System.IO.Path.DirectorySeparatorChar)));
+        }
+        // Every file the run writes for an entry: a sidecar landing on one of them (an entry really named
+        // "hero.frames.json" beside the image "hero") is skipped, whichever would be written first.
+        var entryOutputs = sidecars
+            ? new HashSet<string>(owner.Archive.Entries()
+                .Where(e => (prefix.Length == 0 || e.Path.StartsWith(prefix)) && !Whiteouts.Is(e))
+                .Select(DestFor), System.StringComparer.OrdinalIgnoreCase)
+            : null;
         int count = 0;
         int images = 0;
         int whiteouts = 0;
+        int sidecarCount = 0;
+        int sidecarFailed = 0;
+        int sidecarCollisions = 0;
         try
         {
             foreach (var e in owner.Archive.Entries())
@@ -176,13 +228,10 @@ public partial class MainWindow
                     StatusText.Text = $"Extract stopped after {count} entries: {owner.BaseName} was closed.";
                     return;
                 }
-                string rel = prefix.Length > 0 ? e.Path.Substring(prefix.Length) : e.Path;
-
                 byte[] bytes;
-                if (IsExtractableImage(e, out int w, out int h))
+                bool image = IsExtractableImage(e, out int w, out int h);
+                if (image)
                 {
-                    // Give images a real extension so the extracted tree is directly viewable.
-                    rel = rel + "." + imgFmt;
                     bytes = BitmapUtil.EncodeRgba(e.Raw, w, h, imgFmt);
                     images++;
                 }
@@ -191,9 +240,18 @@ public partial class MainWindow
                     bytes = e.Raw;
                 }
 
-                string dest = System.IO.Path.Combine(outRoot, rel.Replace('/', System.IO.Path.DirectorySeparatorChar));
+                string dest = DestFor(e);
                 System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(dest)!);
                 await System.IO.File.WriteAllBytesAsync(dest, bytes);
+                if (sidecars && image && e.Sheet is { Frames.Count: > 0 })
+                {
+                    if (entryOutputs!.Contains(System.IO.Path.GetFullPath(FramesSidecarPath(dest))))
+                    {
+                        sidecarCollisions++;
+                    }
+                    else if (WriteFramesSidecar(e, dest).Ok) { sidecarCount++; }
+                    else { sidecarFailed++; }
+                }
                 e.Unload(); // keep folder extraction of a huge archive from resident-decoding everything
                 count++;
             }
@@ -205,6 +263,9 @@ public partial class MainWindow
             return;
         }
         StatusText.Text = $"Extracted {count} entries ({images} images as {imgFmt.ToUpperInvariant()}) to {outRoot}"
+            + (sidecars ? $"; {sidecarCount} frame-data file{(sidecarCount == 1 ? "" : "s")}" : "")
+            + (sidecarFailed == 0 ? "" : $" ({sidecarFailed} could not be written)")
+            + (sidecarCollisions == 0 ? "" : $"; skipped {sidecarCollisions} sidecar{(sidecarCollisions == 1 ? "" : "s")} that would overwrite an extracted file")
             + (whiteouts == 0 ? "" : $"; skipped {whiteouts} whiteout{(whiteouts == 1 ? "" : "s")}");
     }
 
@@ -337,7 +398,48 @@ public partial class MainWindow
             ? desiredPath[..desiredPath.LastIndexOf('.')]
             : desiredPath;
 
-    private async void AddFile(TreeNode node)
+    private void AddFile(TreeNode node) => AddFileFlow(node, withFrames: false);
+
+    // Add File with frame data: an image, then the frame-data JSON for it (explicit, its own menu item).
+    private void AddFileWithFrames(TreeNode node) => AddFileFlow(node, withFrames: true);
+
+    // The image file types the framed pickers offer (MakeEntry decodes these).
+    private static readonly FilePickerFileType ImageFilesType =
+        new("Images") { Patterns = new[] { "*.png", "*.webp", "*.bmp", "*.jpg", "*.jpeg", "*.gif" } };
+
+    private static readonly FilePickerFileType JsonFilesType = new("JSON") { Patterns = new[] { "*.json" } };
+
+    // Picks and parses the frame-data JSON for `imageFile`; null (status bar says why) when cancelled
+    // or invalid. Nothing has changed yet when this runs.
+    private async System.Threading.Tasks.Task<List<Frame>?> PickFramesJson(string imageFile, string verb)
+    {
+        var picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = $"Frame data (JSON) for {System.IO.Path.GetFileName(imageFile)}",
+            AllowMultiple = false,
+            FileTypeFilter = new[] { JsonFilesType, FilePickerFileTypes.All },
+        });
+        if (picked.Count == 0)
+        {
+            return null;
+        }
+        string json;
+        try { json = await System.IO.File.ReadAllTextAsync(picked[0].Path.LocalPath); }
+        catch (System.Exception ex)
+        {
+            StatusText.Text = $"{verb} refused: could not read the frame data: {ex.Message}";
+            return null;
+        }
+        var (ok, msg, frames) = ParseFramesJson(json);
+        if (!ok || frames is null)
+        {
+            StatusText.Text = $"{verb} refused: {msg}";
+            return null;
+        }
+        return frames;
+    }
+
+    private async void AddFileFlow(TreeNode node, bool withFrames)
     {
         if (node.Owner is not { } owner)
         {
@@ -345,8 +447,9 @@ public partial class MainWindow
         }
         var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
         {
-            Title = "Add file to archive",
+            Title = withFrames ? "Add image with frame data" : "Add file to archive",
             AllowMultiple = false,
+            FileTypeFilter = withFrames ? new[] { ImageFilesType, FilePickerFileTypes.All } : null,
         });
         if (files.Count == 0)
         {
@@ -357,6 +460,20 @@ public partial class MainWindow
         // Decode up-front so the suggested name reflects whether the file actually became a
         // format-less Image (extension dropped) or stayed in its own format (extension kept).
         var entry = MakeEntry(local, bytes);
+        List<Frame>? frames = null;
+        if (withFrames)
+        {
+            if (entry.Type != EntryType.Image)
+            {
+                StatusText.Text = $"Add file refused: {System.IO.Path.GetFileName(local)} is not a decodable image, so it cannot take frame data.";
+                return;
+            }
+            // Parsed and validated before the archive is touched: a bad file refuses the add.
+            if ((frames = await PickFramesJson(local, "Add file")) is null)
+            {
+                return;
+            }
+        }
         string prefix = node.IsArchiveRoot ? "" : node.FullPath;
         string baseName = entry.Type == EntryType.Image
             ? System.IO.Path.GetFileNameWithoutExtension(local)
@@ -386,6 +503,11 @@ public partial class MainWindow
         {
             return;
         }
+        // Named above while still an Image (extension dropped); the frames promote it to a spritesheet.
+        if (frames is not null)
+        {
+            AttachFrames(entry, frames);
+        }
         if (owner.Archive.Contains(entry.Path))
         {
             owner.Archive.Remove(entry.Path);
@@ -401,7 +523,10 @@ public partial class MainWindow
             return;
         }
         AfterStructuralEdit(owner);
-        StatusText.Text = entry.Type == EntryType.Image
+        StatusText.Text = entry.Type == EntryType.Spritesheet && entry.Sheet is { } sheet
+            ? $"Added {entry.Path} (spritesheet {sheet.SheetW}x{sheet.SheetH}, {sheet.Frames.Count} frame{(sheet.Frames.Count == 1 ? "" : "s")})."
+              + FrameData.OutOfBoundsNote(sheet.Frames, sheet.SheetW, sheet.SheetH)
+            : entry.Type == EntryType.Image
             ? $"Added {entry.Path} (image {entry.Image!.Width}x{entry.Image.Height})"
             : $"Added {entry.Path} ({bytes.Length:N0} bytes)";
     }
@@ -508,5 +633,83 @@ public partial class MainWindow
         MarkDirty(owner);
         ShowEntry(entry, owner); // refresh the viewer with the new content
         StatusText.Text = $"Replaced {entry.Path}";
+    }
+
+    // Replace with frame data: new pixels from an image plus a new frame table from a JSON file, as
+    // ONE undo step (undo brings the old pixels, size, type and frames back together). Both files are
+    // read, decoded and parsed before anything changes. A plain image is promoted to a spritesheet.
+    private async void ReplaceEntryWithFrames(TreeNode node)
+    {
+        if (node.Owner is not { } owner || node.Entry is not { } entry)
+        {
+            return;
+        }
+        if (Whiteouts.Refuse(entry, "replace") is { } whiteout)
+        {
+            StatusText.Text = whiteout;
+            return;
+        }
+        if (entry.Type is not (EntryType.Image or EntryType.Spritesheet))
+        {
+            StatusText.Text = "Replace with frame data needs an image or spritesheet entry.";
+            return;
+        }
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = $"Replace {node.Name} (image)",
+            AllowMultiple = false,
+            FileTypeFilter = new[] { ImageFilesType, FilePickerFileTypes.All },
+        });
+        if (files.Count == 0)
+        {
+            return;
+        }
+        string local = files[0].Path.LocalPath;
+        if (await PickFramesJson(local, "Replace") is not { } frames)
+        {
+            return;
+        }
+        byte[] newRaw;
+        int w, h;
+        try
+        {
+            (newRaw, w, h) = BitmapUtil.DecodeRgba(await System.IO.File.ReadAllBytesAsync(local));
+        }
+        catch (System.Exception ex)
+        {
+            StatusText.Text = $"Replace failed: {ex.Message}";
+            return;
+        }
+        // The entry may have been removed, or its archive closed, while the pickers were up.
+        if (!_open.Contains(owner) || !HoldsEntry(owner, entry))
+        {
+            StatusText.Text = $"Replace not applied: {entry.Path} is no longer open.";
+            return;
+        }
+        if (ExtractBusy(owner) is not null)
+        {
+            return;
+        }
+        // One step for both: the snapshot carries the payload being replaced and the old frame table.
+        PushUndoFor(entry, false, TryReadPayload(entry, out byte[] before, out _) ? before : null);
+        entry.Raw = newRaw;
+        // The logical size follows the new atlas size, per axis (WB-0026); AttachFrames then promotes
+        // a plain image with that size.
+        if (entry.Type == EntryType.Spritesheet)
+        {
+            LogicalSize.Resize(entry.Sheet ??= new SpritesheetMeta(), w, h);
+        }
+        else
+        {
+            LogicalSize.Resize(entry.Image ??= new ImageMeta(), w, h);
+        }
+        AttachFrames(entry, frames);
+        entry.ContentHash = Hba.Core.Hashing.HashContent(entry.Raw);
+        MarkDirty(owner);
+        RefreshRoot(owner); // the frame nodes (and maybe the type) changed
+        ShowEntry(entry, owner);
+        _animationWindow?.RefreshFrames();
+        StatusText.Text = $"Replaced {entry.Path} ({w}x{h}) with {frames.Count} frame{(frames.Count == 1 ? "" : "s")}."
+            + FrameData.OutOfBoundsNote(frames, w, h);
     }
 }

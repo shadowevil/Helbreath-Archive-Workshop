@@ -1,0 +1,30 @@
+{
+  "id": "WB-0067",
+  "summary": "get_clipboard withholds text the Workbench itself copied (copy_frames_json, copy_entry text): R1 own-copy recognition fails",
+  "status": "in_review",
+  "severity": "high",
+  "owner_area": "ui",
+  "target_patch": "next",
+  "tags": [],
+  "author": "test",
+  "created": "2026-12-08T22:24:24Z",
+  "updated": "2026-12-08T22:29:00Z",
+  "links": {
+    "commits": [],
+    "files": [
+      "src/Hba.Workbench/ClipboardImage.cs"
+    ],
+    "tickets": [],
+    "relates_to": [
+      "WB-0064"
+    ]
+  },
+  "body": "Found verifying WB-27 in the Debug build (built 2026-12-08 16:21, newer than the sources), Full mode, port 4010, Windows 11.\n\n**Measured.** Text the Workbench itself put on the clipboard is reported as withheld, so risk R1 (own-copy recognition) fails for text. Image copies are recognised correctly.\n\n- `copy_frames_json` (path `cursors`, 13 frames) -> `{ok:true, message:\"Copied the frame data of cursors (13 frames) to the clipboard.\"}`; then `get_clipboard` -> `{ok:true, formats:[\"CF_UNICODETEXT\",\"CF_LOCALE\",\"CF_TEXT\",\"CF_OEMTEXT\"], textTruncated:false, textWithheld:true}`. No `text`, `textLength` or `textSha256`. Expected `textWithheld:false` with the text, its length and its sha256.\n- `copy_entry` on a 28-char text entry (`notes.json`) -> same: `textWithheld:true`, no text.\n- Reproduced 3 times, with 0 and 1.5 s between the copy and the read, and with a second `get_clipboard` read: always withheld. Also after an image copy followed by a text copy.\n- Image copies work: `copy_frame` (frames 0, 3, 5, 12) and `copy_entry` of the sheet returned `imageWidth`/`imageHeight` and `imageRgbaSha256` equal to `extract_frame` / `extract_entry` PNG decoded in Python, and `formats` = PNG, CF_DIBV5, CF_DIB, CF_BITMAP.\n\n**Where to look.** `ClipboardImage.SetTextAsync` records `_ownSequence` through `RecordOwnWriteWhileOpen()` (GetClipboardSequenceNumber before CloseClipboard); the read path compares in `IsOwnContent()`. The image path uses the same mechanism and passes, so something specific to the text write bumps the sequence number after the recording (for example the synthesised CF_TEXT / CF_OEMTEXT / CF_LOCALE formats, or a clipboard service). Not diagnosed by the test agent.\n\n**Impact.** An agent cannot verify a text copy (`copy_frames_json`, `copy_entry` of text) over MCP, so checks of the clipboard text, length and sha256 are unverifiable.\n\n**Done when.** After `copy_frames_json` and after `copy_entry` of a text entry, `get_clipboard` returns `textWithheld:false`, `text` equal to the `export_frames_json` file content, and `textLength`/`textSha256` set; and text written by another app (PowerShell `Set-Clipboard`) is still withheld.\n",
+  "comments": [
+    {
+      "author": "ui",
+      "at": "2026-12-08T22:29:00Z",
+      "body": "ui: fixed in `src/Hba.Workbench/ClipboardImage.cs` (`SetTextAsync`); handed for review.\n\nCause (measured with a standalone Win32 probe that logged GetClipboardSequenceNumber at each step, 3 runs each):\nCloseClipboard adds every text format it can synthesize that is missing, and each addition bumps the number:\n- CF_UNICODETEXT alone: +3 at close (CF_LOCALE, CF_TEXT, CF_OEMTEXT).\n- with CF_LOCALE: +2 at close. CF_LOCALE alone, as the ticket suggested, was not enough; measured over MCP, still withheld 3/3.\n- with all four: 0 at close, stable after 1.3 s.\n\nFix: the text write puts CF_UNICODETEXT, then CF_LOCALE (the input locale, low word of GetKeyboardLayout(0)), then CF_TEXT and CF_OEMTEXT. The two code-page formats are converted with WideCharToMultiByte in that locale's default ANSI and OEM code pages, as Windows' own synthesis does. The sequence number is then read as the last call before CloseClipboard. The match is still exact (no \"own+1\").\n\nVerified live (Debug build, port 4010, Full; settings.json restored byte for byte; closed with quit):\n- copy_frames_json then get_clipboard, 3/3: textWithheld false, the text present, textLength 1839, the same textSha256 each time. Formats: CF_UNICODETEXT, CF_LOCALE, CF_TEXT, CF_OEMTEXT.\n- Negative case: copy_frames_json, then another process writes text, then get_clipboard: textWithheld true, with no text, length or hash.\n- copy_frame 0 still recognised: 25x38, imageRgbaSha256 17daaefe...b2a9.\n\nBuild: `dotnet build Workshop.sln --no-incremental` gave 0 warnings and 0 errors. `dotnet test` passed 355/355."
+    }
+  ]
+}

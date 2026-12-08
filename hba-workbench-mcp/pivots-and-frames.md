@@ -17,6 +17,15 @@ Part of the HBA Workbench MCP agent guide; index: [hba-workbench-mcp.md](../hba-
   yourself (extract the sheet and analyse it): the preview auto-fits and integer-zooms, so screenshots
   are for spotting issues, not sub-pixel measurement.
 
+- **Frame data in and out is explicit.** Copying (`copy_entry`, `copy_frame`) puts only a bitmap on the
+  clipboard; the frame table goes there only via `copy_frames_json`. Extract writes a `.frames.json`
+  sidecar only with `framesJson:true` (the sidecar name is the image's name minus its extension, plus
+  `.frames.json`). `add_file` / `replace_entry` read frame data only when given `framesJsonFile`; a bad
+  JSON refuses the whole call and changes nothing. The clipboard tools are **Full** mode (they write the
+  user's system clipboard, and `get_clipboard` reads it back). `get_clipboard` returns text, its length and
+  its hash only when the Workbench made the copy; text another app put there is reported as
+  `textWithheld:true` and nothing else about it.
+
 ## 6. Authoring an effect's pivots (`distribute_pivots`)
 
 The core authoring operation for a multi-frame effect is *"make this animation travel smoothly from

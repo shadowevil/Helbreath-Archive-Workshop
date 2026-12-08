@@ -1,4 +1,21 @@
-﻿## Archives with whiteout entries open, show and save cleanly
+﻿## Copy to the clipboard, and frame data that travels with extracts and imports
+
+**Fixed**
+- Replacing an entry through automation can now be undone, like Replace in the menu.
+
+**Added**
+- Copy an image, a spritesheet or a text entry to the clipboard from its menu or with Ctrl+C, and paste it straight into an image editor or chat.
+- Copy a single frame from the frame menu or with Ctrl+C on the selected frame.
+- A separate "Copy frame data" item copies a sheet's frame table as text.
+- Extracting a sheet with frames offers to save its frame data next to the image. Extract All and Extract Folder ask once for the whole run.
+- "Add File with frame data..." and "Replace with frame data..." let you choose a frame-data file to go with the image. A bad file changes nothing.
+
+**Changed**
+- Importing frame data warns when frames fall outside the image.
+
+Summary: Images, frames and frame data can be copied to the clipboard, and frame data can be exported and imported alongside images when you choose to. (2026-12-08)
+
+## Archives with whiteout entries open, show and save cleanly
 
 **Added**
 - Archives containing whiteouts (entries that hide a path in lower layers) open and save cleanly.
