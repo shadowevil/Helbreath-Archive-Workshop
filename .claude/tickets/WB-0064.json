@@ -1,7 +1,7 @@
 {
   "id": "WB-0064",
   "summary": "Clipboard copy (entry bitmap/text, selected frame, explicit frame data), frame-data sidecar on extract, explicit import with frame data - UI side",
-  "status": "in_review",
+  "status": "done",
   "severity": "medium",
   "owner_area": "ui",
   "target_patch": "wb-27-clipboard-frames",
@@ -11,9 +11,11 @@
   ],
   "author": "pm",
   "created": "2026-12-08T21:45:10Z",
-  "updated": "2026-12-08T22:18:29Z",
+  "updated": "2026-12-08T22:31:06Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "37363ea"
+    ],
     "files": [],
     "tickets": []
   },
@@ -38,6 +40,11 @@
       "author": "ui",
       "at": "2026-12-08T22:18:29Z",
       "body": "ui: review 2 applied (N2, N1, the L10 leftover); handed back for review.\n\n- N2: the clipboard sequence number is now read while the clipboard is still open, after a successful write and before CloseClipboard, in both the image write and the text write. Text copies on Windows now go through a new `ClipboardImage.SetTextAsync`: CF_UNICODETEXT via GlobalAlloc, with the same ownership rules as the bitmap. Avalonia's `SetTextAsync` is used only off Windows. The public `MarkOwnWrite` is gone (nothing else called it).\n- N1: `ClipboardImage.DescribeText` fills TextSha256 and TextLength only when FromWorkbench is true, otherwise null. The record shape is unchanged.\n- L10: `ClipboardImage.DecodeImage(png, dibV5, dib)` decodes the PNG first, then CF_DIBV5, then CF_DIB. Each is the fallback when the one before is missing or fails to decode. Both DIBs are now read.\n- Measured:\n  - `dotnet build Workshop.sln --no-incremental`: 0 warnings, 0 errors.\n  - `dotnet test`: 355/355 pass. The three wb-27 test classes hold 48 tests; 8 new cover the CF_UNICODETEXT round trip, NUL and slack handling, withholding the hash and length, and the decode fallback order.\n- Unverified (live, for test on 4010): whether GetClipboardSequenceNumber changes again at CloseClipboard. If it does, FromWorkbench always reads false. That fails closed (text withheld) but would make the Workbench's own copies look foreign. Check `copy_frames_json` then `get_clipboard` -> fromWorkbench true."
+    },
+    {
+      "author": "pm",
+      "at": "2026-12-08T22:31:05Z",
+      "body": "Done in 37363ea (branch wb-27-clipboard-frames). Evidence, measured 2026-12-08:\n- Build: `dotnet build Workshop.sln --no-incremental` 0 errors, 0 warnings. `dotnet test` 355/355.\n- Review: three rounds plus a final pass, all findings fixed. The last verdict was \"fit to commit\".\n- Test over MCP (Debug build, port 4010):\n  - Image copy_entry/copy_frame hashes match extract output exactly.\n  - Foreign text is withheld.\n  - Framed add_file/replace_entry work, with one-step undo and refusals that change nothing.\n  - Sidecars are byte-identical to export_frames_json, and extract_all counts them.\n  - The out-of-bounds note appears.\n  - Observe hides and refuses the four tools.\n- WB-0067 (own text copy recognised): verified live 3/3 by ui after it wrote all four text formats itself.\n- Unverified (needs mouse/keyboard): the context menus, Ctrl+C, the Yes/No prompt and the pickers."
     }
   ]
 }

@@ -1,21 +1,30 @@
 {
   "id": "WB-0068",
   "summary": "get_clipboard omits text/textLength/textSha256 when withheld instead of returning null as the spec says",
-  "status": "in_review",
+  "status": "done",
   "severity": "low",
   "owner_area": "automation",
   "target_patch": "next",
   "tags": [],
   "author": "test",
   "created": "2026-12-08T22:24:25Z",
-  "updated": "2026-12-08T22:25:45Z",
+  "updated": "2026-12-08T22:31:07Z",
   "links": {
-    "commits": [],
+    "commits": [
+      "37363ea"
+    ],
     "files": [],
     "tickets": [],
     "relates_to": [
       "WB-0064"
     ]
   },
-  "body": "Found verifying WB-27 (Debug build, Full mode, port 4010).\n\n**Measured.** The tool spec (`hba-workbench-mcp/tools-full.md`, `get_clipboard`) says that for withheld text `text`, `textLength` and `textSha256` are null. The reply for foreign text (PowerShell `Set-Clipboard -Value 'wb27-foreign-probe'`) is `{ok:true, formats:[\"DataObject\",\"CF_UNICODETEXT\",\"Ole Private Data\",\"CF_LOCALE\",\"CF_TEXT\",\"CF_OEMTEXT\"], textTruncated:false, textWithheld:true}`: the three fields are absent, not null. The same holds for `imageWidth` etc. on a text-only clipboard. Withholding itself works.\n\n**Done when.** Either the reply carries explicit `null` for those fields, or the spec says they are omitted when not available.\n"
+  "body": "Found verifying WB-27 (Debug build, Full mode, port 4010).\n\n**Measured.** The tool spec (`hba-workbench-mcp/tools-full.md`, `get_clipboard`) says that for withheld text `text`, `textLength` and `textSha256` are null. The reply for foreign text (PowerShell `Set-Clipboard -Value 'wb27-foreign-probe'`) is `{ok:true, formats:[\"DataObject\",\"CF_UNICODETEXT\",\"Ole Private Data\",\"CF_LOCALE\",\"CF_TEXT\",\"CF_OEMTEXT\"], textTruncated:false, textWithheld:true}`: the three fields are absent, not null. The same holds for `imageWidth` etc. on a text-only clipboard. Withholding itself works.\n\n**Done when.** Either the reply carries explicit `null` for those fields, or the spec says they are omitted when not available.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-12-08T22:31:07Z",
+      "body": "Done in 37363ea (branch wb-27-clipboard-frames). Evidence, measured 2026-12-08:\n- Build: `dotnet build Workshop.sln --no-incremental` 0 errors, 0 warnings. `dotnet test` 355/355.\n- Review: three rounds plus a final pass, all findings fixed. The last verdict was \"fit to commit\".\n- Test over MCP (Debug build, port 4010):\n  - Image copy_entry/copy_frame hashes match extract output exactly.\n  - Foreign text is withheld.\n  - Framed add_file/replace_entry work, with one-step undo and refusals that change nothing.\n  - Sidecars are byte-identical to export_frames_json, and extract_all counts them.\n  - The out-of-bounds note appears.\n  - Observe hides and refuses the four tools.\n- WB-0067 (own text copy recognised): verified live 3/3 by ui after it wrote all four text formats itself.\n- Unverified (needs mouse/keyboard): the context menus, Ctrl+C, the Yes/No prompt and the pickers."
+    }
+  ]
 }
