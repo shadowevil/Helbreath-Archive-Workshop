@@ -809,6 +809,51 @@ public partial class MainWindow : IAutomationHost
             return (true, $"Exported {sheet.Frames.Count} frames to {destFile}.");
         });
 
+    // Clipboard tools (WB-0065). The clipboard is the user's system clipboard, so these are Full-mode
+    // tools; they never touch the archive. Same resolution and whiteout checks as the frame tools; the
+    // copy tools only read the archive, so they are allowed while an extract_all runs.
+    public Task<ActionResult> CopyEntryAsync(string? path, string? archive = null) =>
+        WithEntryAsync(path, archive, "an entry", "copy", (e, _) => CopyEntryToClipboardCore(e));
+
+    public Task<ActionResult> CopyFrameAsync(int? index, string? path, string? archive = null) =>
+        WithEntryAsync(path, archive, "a spritesheet", "copy", (e, _) =>
+        {
+            // No index = the frame selected on screen, which only counts for the entry on screen.
+            int i = index ?? (ReferenceEquals(_currentEntry, e) ? _currentCanvas?.SelectedIndex ?? -1 : -1);
+            return i < 0
+                ? Task.FromResult((false, "no frame selected - pass an index."))
+                : CopyFrameToClipboardCore(e, i);
+        });
+
+    public Task<ActionResult> CopyFramesJsonAsync(string? path, string? archive = null) =>
+        WithEntryAsync(path, archive, "a spritesheet", "copy", (e, _) => CopyFramesJsonToClipboardCore(e));
+
+    public Task<ClipboardResult> GetClipboardAsync() =>
+        OnUiAsync<ClipboardResult>(async () =>
+        {
+            try { return ClipboardResult.From(await ReadClipboardCore()); }
+            // ReadClipboardCore throws when the clipboard stays busy (another app holds it, ~250 ms).
+            catch (Exception ex) { return ClipboardResult.Failed($"could not read the clipboard: {ex.Message}"); }
+        });
+
+    // WithEntry for ops that await (the clipboard calls are async); 'verb' names the action in the whiteout refusal.
+    private Task<ActionResult> WithEntryAsync(string? path, string? archive, string noun, string verb,
+        Func<Entry, OpenArchive, Task<(bool Ok, string Msg)>> op) => OnUiAsync<ActionResult>(async () =>
+    {
+        if (ResolveEntryAndOwner(path, archive, out var lookupError) is not { } hit)
+        {
+            return new ActionResult(false, lookupError ?? (path is null
+                ? $"no entry on screen - select {noun} or pass 'path'."
+                : $"no entry found at '{path}'."));
+        }
+        if (Whiteouts.Refuse(hit.Entry, verb) is { } whiteout)
+        {
+            return new ActionResult(false, whiteout);
+        }
+        var (ok, msg) = await op(hit.Entry, hit.Owner);
+        return new ActionResult(ok, msg);
+    });
+
     public Task<ActionResult> ImportFramesJsonAsync(string? sourceFile, string? inlineJson, string? path, string? archive = null) =>
         WithEntry(path, archive, "an image or spritesheet", (e, o) =>
         {
@@ -828,7 +873,7 @@ public partial class MainWindow : IAutomationHost
             {
                 return (false, "pass either 'frames' (inline array) or 'sourceFilePath'.");
             }
-            return ImportFramesJsonCore(e, o, json);
+            return ImportFramesJsonCore(e, o, json); // its message already carries the out-of-bounds note
         });
 
     public Task<ActionResult> DeleteAllFramesAsync(string? path, string? archive = null) =>
@@ -941,7 +986,7 @@ public partial class MainWindow : IAutomationHost
         return new ActionResult(true, $"Set text of {path} ({hit.Entry.Raw.Length} bytes).");
     });
 
-    public Task<ActionResult> AddFileAsync(string entryPath, string sourceFilePath, string? archivePath) => OnUiAsync<ActionResult>(async () =>
+    public Task<ActionResult> AddFileAsync(string entryPath, string sourceFilePath, string? archivePath, string? framesJsonFile = null) => OnUiAsync<ActionResult>(async () =>
     {
         if (EntryPathRules.CheckNewName(entryPath, "entryPath") is { } badName)
         {
@@ -963,14 +1008,39 @@ public partial class MainWindow : IAutomationHost
         byte[] bytes;
         try { bytes = System.IO.File.ReadAllBytes(sourceFilePath); }
         catch (Exception ex) { return new ActionResult(false, $"could not read source file: {ex.Message}"); }
+        // Explicit frame-data import (WB-0065): parsed before anything changes, refused as a whole on any problem.
+        List<Frame>? framesToAttach = null;
+        if (framesJsonFile is not null)
+        {
+            string json;
+            try { json = System.IO.File.ReadAllText(framesJsonFile); }
+            catch (Exception ex) { return new ActionResult(false, $"could not read framesJsonFile: {ex.Message}"); }
+            var parsed = ParseFramesJson(json);
+            if (!parsed.Ok)
+            {
+                return new ActionResult(false, $"framesJsonFile refused: {parsed.Msg}");
+            }
+            framesToAttach = parsed.Frames;
+        }
         var entry = MakeEntry(sourceFilePath, bytes);
-        entry.Path = NamePathFor(entryPath, entry.Type); // images stored extension-less
+        if (framesToAttach is not null)
+        {
+            if (entry.Type is not (EntryType.Image or EntryType.Spritesheet))
+            {
+                return new ActionResult(false, "framesJsonFile needs an image source file; the source was stored as data, so nothing was added.");
+            }
+        }
+        entry.Path = NamePathFor(entryPath, entry.Type); // images stored extension-less (named before any promotion)
         // The rules apply to the name that will be stored (an image loses its extension), before anything is removed.
         if (EntryPathRules.CheckNewName(entry.Path, "entryPath") is { } badStored)
         {
             return new ActionResult(false, entry.Path == entryPath
                 ? badStored
                 : $"'entryPath' '{entryPath}' is stored as '{entry.Path}', which is refused: {badStored}");
+        }
+        if (framesToAttach is not null)
+        {
+            AttachFrames(entry, framesToAttach); // in memory only; promotes the image to a spritesheet
         }
         if (owner.Archive.Contains(entry.Path))
         {
@@ -987,12 +1057,16 @@ public partial class MainWindow : IAutomationHost
         }
         AfterStructuralEdit(owner);
         await CurrentViewTask;
+        if (framesToAttach is not null)
+        {
+            return new ActionResult(true, $"Added {entry.Path} (spritesheet {entry.Sheet!.SheetW}x{entry.Sheet.SheetH}, {framesToAttach.Count} frames from {framesJsonFile}).{FrameData.OutOfBoundsNote(framesToAttach, (int)entry.Sheet.SheetW, (int)entry.Sheet.SheetH)}");
+        }
         return new ActionResult(true, entry.Type == EntryType.Image
             ? $"Added {entry.Path} (image {entry.Image!.Width}x{entry.Image.Height})."
             : $"Added {entry.Path} ({bytes.Length} bytes).");
     });
 
-    public Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath, string? archive = null) => OnUiAsync<ActionResult>(async () =>
+    public Task<ActionResult> ReplaceEntryAsync(string path, string sourceFilePath, string? archive = null, string? framesJsonFile = null) => OnUiAsync<ActionResult>(async () =>
     {
         if (EntryPathRules.CheckExisting(path, "path") is { } blank)
         {
@@ -1011,15 +1085,50 @@ public partial class MainWindow : IAutomationHost
         {
             return new ActionResult(false, whiteout);
         }
+        bool isPixels = entry.Type is EntryType.Image or EntryType.Spritesheet;
+        // Explicit frame-data import (WB-0065): parsed before anything changes, refused as a whole on any problem.
+        List<Frame>? framesToAttach = null;
+        if (framesJsonFile is not null)
+        {
+            if (!isPixels)
+            {
+                return new ActionResult(false, $"framesJsonFile needs an image or spritesheet entry; '{path}' is {entry.Type}.");
+            }
+            string json;
+            try { json = System.IO.File.ReadAllText(framesJsonFile); }
+            catch (Exception ex) { return new ActionResult(false, $"could not read framesJsonFile: {ex.Message}"); }
+            var parsed = ParseFramesJson(json);
+            if (!parsed.Ok)
+            {
+                return new ActionResult(false, $"framesJsonFile refused: {parsed.Msg}");
+            }
+            framesToAttach = parsed.Frames;
+        }
         byte[] bytes;
         try { bytes = System.IO.File.ReadAllBytes(sourceFilePath); }
         catch (Exception ex) { return new ActionResult(false, $"could not read source file: {ex.Message}"); }
+        byte[]? decodedRgba = null;
+        int decodedW = 0, decodedH = 0;
+        if (isPixels)
+        {
+            // Decode first: nothing is changed (or pushed for undo) unless the new content is good.
+            try { (decodedRgba, decodedW, decodedH) = BitmapUtil.DecodeRgba(bytes); }
+            catch (Exception ex) { return new ActionResult(false, $"replace failed: {ex.Message}"); }
+        }
+        int frameCount = framesToAttach?.Count ?? -1;
+        byte[] newRaw = isPixels && decodedRgba is not null ? decodedRgba : bytes;
+        byte[] newHash;
+        try { newHash = Hba.Core.Hashing.HashContent(newRaw); } // anything that can fail without touching the entry runs before the push
+        catch (Exception ex) { return new ActionResult(false, $"replace failed: {ex.Message}"); }
+        // Undoable, like the UI's Replace: the snapshot carries the payload being replaced (and, for a
+        // framed replace, the frame table, so content and frames come back together).
+        PushUndoFor(entry, false, TryReadPayload(entry, out byte[] before, out _) ? before : null);
         try
         {
-            if (entry.Type is EntryType.Image or EntryType.Spritesheet)
+            // Metadata first, content last: Raw and ContentHash change together only once nothing can fail.
+            if (isPixels && decodedRgba is not null)
             {
-                var (rgba, w, h) = BitmapUtil.DecodeRgba(bytes);
-                entry.Raw = rgba;
+                int w = decodedW, h = decodedH;
                 // The logical size follows the new atlas size, as in the UI path (WB-0026 / WB-0051).
                 if (entry.Type == EntryType.Spritesheet)
                 {
@@ -1030,20 +1139,41 @@ public partial class MainWindow : IAutomationHost
                     LogicalSize.Resize(entry.Image ??= new ImageMeta(), w, h);
                 }
             }
-            else
+            if (framesToAttach is not null)
             {
-                entry.Raw = bytes;
+                AttachFrames(entry, framesToAttach); // in memory only; promotes an image to a spritesheet
             }
-            entry.ContentHash = Hba.Core.Hashing.HashContent(entry.Raw);
+            entry.Raw = newRaw;
+            entry.ContentHash = newHash;
         }
-        catch (Exception ex) { return new ActionResult(false, $"replace failed: {ex.Message}"); }
+        catch (Exception ex)
+        {
+            // A failed replace leaves no step behind: restore the entry from the step pushed above, then drop it.
+            if (_history.TryGetValue(entry, out var failedHist) && failedHist.Undo.Count > 0)
+            {
+                var snap = failedHist.Undo[^1];
+                if (snap.CanRestoreInto(entry))
+                {
+                    snap.RestoreInto(entry);
+                }
+                failedHist.Undo.RemoveAt(failedHist.Undo.Count - 1);
+            }
+            return new ActionResult(false, $"replace failed: {ex.Message}");
+        }
         MarkDirty(hit.Owner);
+        if (frameCount >= 0)
+        {
+            RefreshRoot(hit.Owner); // a promoted image gets its spritesheet tree nodes (as ImportFramesJsonCore does)
+            _animationWindow?.RefreshFrames();
+        }
         if (ReferenceEquals(_currentEntry, entry))
         {
             ShowEntry(entry, hit.Owner);
             await CurrentViewTask;
         }
-        return new ActionResult(true, $"Replaced {path} ({entry.Raw.Length} bytes).");
+        return new ActionResult(true, framesToAttach is { } attached
+            ? $"Replaced {path} ({entry.Raw.Length} bytes) with {frameCount} frames from {framesJsonFile}.{FrameData.OutOfBoundsNote(attached, decodedW, decodedH)}"
+            : $"Replaced {path} ({entry.Raw.Length} bytes).");
     });
 
     public Task<ActionResult> RenameEntryAsync(string oldPath, string newPath, string? archive = null) => OnUiAsync<ActionResult>(async () =>
@@ -1154,7 +1284,7 @@ public partial class MainWindow : IAutomationHost
             owner.LastSaveRecompressed);
     });
 
-    public Task<ActionResult> ExtractEntryAsync(string path, string destFile, string? format, string? archive = null) => OnUi(() =>
+    public Task<ActionResult> ExtractEntryAsync(string path, string destFile, string? format, string? archive = null, bool framesJson = false) => OnUi(() =>
     {
         if (FindEntry(path, archive, out var lookupError) is not { } hit)
         {
@@ -1178,10 +1308,23 @@ public partial class MainWindow : IAutomationHost
                     : BitmapUtil.NormalizeImageFormat(format ?? _settings.ExtractImageFormat);
                 byte[] encoded = BitmapUtil.EncodeRgba(entry.Raw, w, h, fmt);
                 System.IO.File.WriteAllBytes(destFile, encoded);
-                return new ActionResult(true, $"Extracted {path} as {fmt.ToUpperInvariant()} to {destFile}.");
+                string done = $"Extracted {path} as {fmt.ToUpperInvariant()} to {destFile}.";
+                if (!framesJson)
+                {
+                    return new ActionResult(true, done);
+                }
+                // Explicit frame-data export (WB-0065): a sidecar beside the image, only when it has frames.
+                if (entry.Sheet is not { Frames.Count: > 0 })
+                {
+                    return new ActionResult(true, done + " Frame data not written: the entry has no frames.");
+                }
+                var (sideOk, sideMsg) = WriteFramesSidecar(entry, destFile);
+                return sideOk
+                    ? new ActionResult(true, done + " Frame data written to " + FramesSidecarPath(destFile) + ".")
+                    : new ActionResult(false, done + " Frame data NOT written: " + sideMsg);
             }
             System.IO.File.WriteAllBytes(destFile, entry.Raw);
-            return new ActionResult(true, $"Extracted {path} to {destFile}.");
+            return new ActionResult(true, $"Extracted {path} to {destFile}." + (framesJson ? " Frame data not written: the entry is not an image." : ""));
         }
         catch (Exception ex) { return new ActionResult(false, $"extract failed: {ex.Message}"); }
     });
@@ -1193,7 +1336,7 @@ public partial class MainWindow : IAutomationHost
 
     // The UI thread only gathers the entry list and the settings; decoding, encoding and the file writes
     // run on the pool (ArchiveExtractor), so the app stays responsive. The reply is still synchronous.
-    public Task<ActionResult> ExtractAllAsync(string? archivePath, string destDir) => OnUiAsync<ActionResult>(async () =>
+    public Task<ActionResult> ExtractAllAsync(string? archivePath, string destDir, bool framesJson = false) => OnUiAsync<ActionResult>(async () =>
     {
         if (AmbiguousArchive(archivePath) is { } ambiguous)
         {
@@ -1226,7 +1369,8 @@ public partial class MainWindow : IAutomationHost
                 snapshot, destDir, imgFmt,
                 e => IsExtractableImage(e, out int w, out int h) ? (w, h) : null,
                 BitmapUtil.EncodeRgba,
-                Math.Min(Environment.ProcessorCount, 8)));
+                Math.Min(Environment.ProcessorCount, 8),
+                framesJson ? WriteFramesSidecar : null));
         }
         catch (Exception ex)
         {
@@ -1237,9 +1381,10 @@ public partial class MainWindow : IAutomationHost
             owner.Extracting = false;
         }
         string skipped = r.SkippedWhiteouts > 0 ? $" Skipped {r.SkippedWhiteouts} whiteout{(r.SkippedWhiteouts == 1 ? "" : "s")} (no content)." : "";
+        string sidecars = framesJson ? $" Wrote {r.Sidecars} frame-data sidecar{(r.Sidecars == 1 ? "" : "s")} (.frames.json)." + (r.SkippedSidecars > 0 ? $" Skipped {r.SkippedSidecars} sidecar{(r.SkippedSidecars == 1 ? "" : "s")} that would overwrite an extracted file." : "") : "";
         return r.Error is not null
             ? new ActionResult(false, $"extract failed after {r.Count} entries: {r.Error}")
-            : new ActionResult(true, $"Extracted {r.Count} entries ({r.Images} images as {imgFmt.ToUpperInvariant()}) to {destDir}.{skipped}");
+            : new ActionResult(true, $"Extracted {r.Count} entries ({r.Images} images as {imgFmt.ToUpperInvariant()}) to {destDir}.{skipped}{sidecars}");
     });
 
     // set_split: the archive's pending split policy, through the same ApplySplitPolicy the Tools >

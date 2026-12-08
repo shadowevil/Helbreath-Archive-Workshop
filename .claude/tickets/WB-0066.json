@@ -1,0 +1,37 @@
+{
+  "id": "WB-0066",
+  "summary": "Automation WB-27 follow-ups: framed replace_entry leaves tree stale; get_clipboard busy -> HTTP 500; 3 new nullable warnings",
+  "status": "done",
+  "severity": "medium",
+  "owner_area": "automation",
+  "target_patch": "wb-27-clipboard-frames",
+  "tags": [
+    9
+  ],
+  "author": "ui",
+  "created": "2026-12-08T21:59:40Z",
+  "updated": "2026-12-08T22:31:06Z",
+  "links": {
+    "commits": [
+      "37363ea"
+    ],
+    "files": [],
+    "tickets": [],
+    "relates_to": [
+      "WB-0064"
+    ]
+  },
+  "body": "Found by `ui` while delivering WB-0064 (read of `MainWindow.Automation.cs` at the time, not run).\n\n1. **Framed `replace_entry` leaves the tree stale.** `ReplaceEntryAsync` with `framesJsonFile` (around line 1140)\n   calls `AttachFrames`, `MarkDirty`, and `ShowEntry` only when the entry is current. It never calls\n   `RefreshRoot(owner)` or `_animationWindow?.RefreshFrames()`. A promoted image (Image -> Spritesheet)\n   or a changed frame count keeps the old tree nodes (no frame children, old icon) until something else\n   rebuilds the tree. The UI's \"Replace with frame data...\" (`ReplaceEntryWithFrames` in\n   `MainWindow.EntryOps.cs`) does `RefreshRoot`, `ShowEntry` and the animation refresh.\n\n2. **`get_clipboard` on a busy clipboard gives HTTP 500.** `ReadClipboardCore()` throws\n   `InvalidOperationException(\"the clipboard is in use by another application; try again.\")` when\n   `OpenClipboard` still fails after 10 tries, 25 ms apart (derived from the code, about 250 ms). `GetClipboardAsync` (line ~831) does\n   not catch it, and `McpServer.HandleSafe` turns it into a bare 500. Catch it and return a tool error\n   with the message.\n\n3. **Three new nullable warnings** in `MainWindow.Automation.cs` (measured, `dotnet build Workshop.sln\n   --no-incremental`): (1123,29) CS8601 and (1152,35), (1153,35) CS8602. All three come from the\n   nullable `decoded` tuple in the framed replace path. The standard is no new warnings.\n",
+  "comments": [
+    {
+      "author": "pm",
+      "at": "2026-12-08T22:08:20Z",
+      "body": "Review round 1 (2026-12-08): fit for verification, no critical/high. PM decisions and routing:\n\nContract change (M1, get_clipboard can return a secret copied in another app):\n- ui: ClipboardContent gains a trailing `bool FromWorkbench` (true when GetClipboardSequenceNumber\n  still equals the value recorded right after the Workbench's own last successful write). It also gains\n  `string? TextSha256` (lowercase hex SHA-256 of the UTF-8 text) and `int? TextLength`.\n- automation: get_clipboard returns `text` only when FromWorkbench is true; otherwise text is null and\n  `textWithheld: true`, with textLength + textSha256 always present. Image dims/hash are always returned\n  (pixels are not secrets of the same kind; the hash reveals nothing). Document it.\n\nui fixes:\n- L3 single Extract offers the frame-data prompt only when the entry is extracted as an image\n  (IsExtractableImage), matching extract_entry and Extract All.\n- L4 frame import (all paths, ParseFramesJson callers): do not refuse, but report frames that fall\n  outside the image bounds in the status/result message (\"N frames lie outside the 64x64 image\").\n  Provide `static int CountFramesOutOfBounds(List<Frame>, int w, int h)` in FrameData for automation.\n- L6 Extract Folder: a sidecar whose path collides with another extracted entry's output file is\n  skipped and counted (\"skipped N sidecars that would overwrite an extracted file\").\n- L9 capture GetLastWin32Error right after the failing call.\n- L10 if PNG decode fails, fall back to the DIB formats.\n- L11 '﻿' instead of the literal BOM char.\n- L12 the context menu must not read the payload: show Copy for Data entries by cheap checks\n  (type/size/known text extensions), and refuse binary at copy time.\n- Tests for EntryText (UTF-8, BOM strip, audio/binary refusal) and CountFramesOutOfBounds.\n\nautomation fixes:\n- L1 framed replace_entry also calls `_animationWindow?.RefreshFrames()` (as MainWindow.EntryOps.cs does).\n- L2 kept: plain replace_entry pushing undo is wanted (matches the UI). Move the PushUndoFor after the\n  decode/validation so a failure leaves no empty undo step.\n- L5 copy tools are not refused during extract_all (they only read).\n- L6 extract_all: same sidecar-collision skip and count as the UI.\n- L7 document that extract_entry returns ok:false when the image was written but the sidecar failed.\n- L8 missing space in the add_file success text.\n- L4 report out-of-bounds frames in add_file/replace_entry/import_frames_json messages via\n  CountFramesOutOfBounds.\n- M1 as above."
+    },
+    {
+      "author": "pm",
+      "at": "2026-12-08T22:31:06Z",
+      "body": "Done in 37363ea (branch wb-27-clipboard-frames). Evidence, measured 2026-12-08:\n- Build: `dotnet build Workshop.sln --no-incremental` 0 errors, 0 warnings. `dotnet test` 355/355.\n- Review: three rounds plus a final pass, all findings fixed. The last verdict was \"fit to commit\".\n- Test over MCP (Debug build, port 4010):\n  - Image copy_entry/copy_frame hashes match extract output exactly.\n  - Foreign text is withheld.\n  - Framed add_file/replace_entry work, with one-step undo and refusals that change nothing.\n  - Sidecars are byte-identical to export_frames_json, and extract_all counts them.\n  - The out-of-bounds note appears.\n  - Observe hides and refuses the four tools.\n- WB-0067 (own text copy recognised): verified live 3/3 by ui after it wrote all four text formats itself.\n- Unverified (needs mouse/keyboard): the context menus, Ctrl+C, the Yes/No prompt and the pickers."
+    }
+  ]
+}

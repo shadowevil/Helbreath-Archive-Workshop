@@ -14,25 +14,44 @@ namespace Hba.Workbench;
 public static class ArchiveExtractor
 {
     // SkippedWhiteouts: whiteout entries have no content, so no file is written for them (WB-0063).
-    public sealed record Result(int Count, int Images, string? Error, int SkippedWhiteouts = 0);
+    // Sidecars: frame-data files written beside framed images (0 unless writeFramesSidecar was given).
+    public sealed record Result(int Count, int Images, string? Error, int SkippedWhiteouts = 0, int Sidecars = 0, int SkippedSidecars = 0);
 
     // imageDims returns the pixel size when the entry is re-encoded as an image, null when its raw
     // bytes are written as they are. encode turns RGBA into the named image format.
+    // writeFramesSidecar (optional, WB-0065): called with (entry, the image file just written) for every
+    // re-encoded entry that holds frames; it writes the frame-data JSON beside the image. A failure
+    // (Ok false) stops the run like a failed image write.
     public static Result Run(
         IReadOnlyList<Entry> entries, string destDir, string imageFormat,
         Func<Entry, (int W, int H)?> imageDims,
         Func<byte[], int, int, string, byte[]> encode,
-        int maxParallel)
+        int maxParallel,
+        Func<Entry, string, (bool Ok, string Msg)>? writeFramesSidecar = null)
     {
         if (entries.Count == 0)
         {
             return new Result(0, 0, null);
         }
-        int count = 0, images = 0, whiteouts = 0;
+        int count = 0, images = 0, whiteouts = 0, sidecars = 0, skippedSidecars = 0;
         string? error = null;
         var madeDirs = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
         string rootFull = Path.GetFullPath(destDir);
         string rootWithSep = rootFull.EndsWith(Path.DirectorySeparatorChar) ? rootFull : rootFull + Path.DirectorySeparatorChar;
+
+        // Output files of every entry, so a sidecar that would overwrite one of them can be skipped (WB-0065).
+        HashSet<string>? outputs = null;
+        if (writeFramesSidecar is not null)
+        {
+            outputs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in entries)
+            {
+                if (e.Type != EntryType.Whiteout)
+                {
+                    outputs.Add((e.Path + (imageDims(e) is not null ? "." + imageFormat : "")).Replace('\\', '/'));
+                }
+            }
+        }
 
         var options = new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, maxParallel) };
         Parallel.ForEach(
@@ -79,6 +98,22 @@ public static class ArchiveExtractor
                             madeDirs[dir] = 0;
                         }
                         File.WriteAllBytes(dest, bytes);
+                        if (image && writeFramesSidecar is not null && e.Sheet is { Frames.Count: > 0 })
+                        {
+                            if (outputs!.Contains(FrameData.SidecarPath(rel).Replace('\\', '/')))
+                            {
+                                Interlocked.Increment(ref skippedSidecars); // would overwrite an extracted entry
+                            }
+                            else
+                            {
+                                var (sideOk, sideMsg) = writeFramesSidecar(e, dest);
+                                if (!sideOk)
+                                {
+                                    throw new InvalidOperationException(sideMsg);
+                                }
+                                Interlocked.Increment(ref sidecars);
+                            }
+                        }
                         e.Unload();
                         Interlocked.Increment(ref count);
                         if (image)
@@ -95,7 +130,7 @@ public static class ArchiveExtractor
                 }
             });
 
-        return new Result(count, images, error, whiteouts);
+        return new Result(count, images, error, whiteouts, sidecars, skippedSidecars);
     }
 
     // Maps an entry path to its file under the destination folder, or throws when it would land outside

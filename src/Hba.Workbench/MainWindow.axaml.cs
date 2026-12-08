@@ -87,8 +87,8 @@ public partial class MainWindow : Window
 
         Opened += OnWindowOpened;
 
-        // Ctrl+S saves; Ctrl+Z / Ctrl+Y undo/redo the current sheet (unless a focused text editor
-        // already handled the key). Key up/down also feeds the canvas legend's modifier highlight.
+        // Ctrl+S saves; Ctrl+Z / Ctrl+Y undo/redo the current sheet; Ctrl+C copies the selected entry
+        // or frame (unless a focused text editor already handled the key). Key up/down also feeds the canvas legend's modifier highlight.
         KeyDown += OnGlobalKeyDown;
         KeyUp += OnGlobalKeyUp;
 
@@ -233,6 +233,8 @@ public partial class MainWindow : Window
                 case Key.S: SaveActive(); e.Handled = true; break;
                 case Key.Z: StatusText.Text = DoUndo().Msg; e.Handled = true; break;
                 case Key.Y: StatusText.Text = DoRedo().Msg; e.Handled = true; break;
+                // Copy the selected entry / frame, unless a text input has focus (HandleCopyShortcut).
+                case Key.C when e.KeyModifiers == KeyModifiers.Control: e.Handled = HandleCopyShortcut(); break;
             }
         }
         if (e.Key is Key.LeftCtrl or Key.RightCtrl) _ctrlDown = true;

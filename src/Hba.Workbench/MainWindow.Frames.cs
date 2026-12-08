@@ -214,22 +214,36 @@ public partial class MainWindow
         return (true, $"Replaced frame {index} ({f.W}x{f.H}).");
     }
 
-    // The frame table as pretty JSON: sheet dims plus every frame's index/x/y/w/h/pivot. The index is
-    // redundant with array position but keeps this shape interchangeable with get_frames, so a script
-    // written against one does not break on the other; the importer ignores it.
-    private static string FramesToJson(SpritesheetMeta sheet)
+    // The frame table as pretty JSON (the export_frames_json shape; see FrameData.ToJson).
+    private static string FramesToJson(SpritesheetMeta sheet) => FrameData.ToJson(sheet);
+
+    // Parses a frame table without changing anything (see FrameData.Parse), so an add/replace with
+    // frame data can refuse a bad file before it touches the archive.
+    private static (bool Ok, string Msg, List<Frame>? Frames) ParseFramesJson(string json) => FrameData.Parse(json);
+
+    // The sidecar written beside an extracted image: hero.png -> hero.frames.json.
+    private static string FramesSidecarPath(string destFile) => FrameData.SidecarPath(destFile);
+
+    // Writes the entry's frame table beside an extracted image (FramesSidecarPath). Touches no UI
+    // state, so the pool-side extractor may call it; refused when the entry has no frames.
+    private (bool Ok, string Msg) WriteFramesSidecar(Entry entry, string destFile)
     {
-        int i = 0;
-        return System.Text.Json.JsonSerializer.Serialize(new
+        if (entry.Sheet is not { Frames.Count: > 0 } sheet)
         {
-            sheetW = (int)sheet.SheetW,
-            sheetH = (int)sheet.SheetH,
-            frames = sheet.Frames.ConvertAll(f => new { index = i++, x = (int)f.X, y = (int)f.Y, w = (int)f.W, h = (int)f.H, pivotX = (int)f.PivotX, pivotY = (int)f.PivotY }),
-        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+            return (false, $"{entry.Path} has no frames.");
+        }
+        string path = FramesSidecarPath(destFile);
+        try
+        {
+            System.IO.File.WriteAllText(path, FramesToJson(sheet));
+        }
+        catch (System.Exception ex) { return (false, $"frame data not written: {ex.Message}"); }
+        return (true, $"Wrote {sheet.Frames.Count} frames to {path}.");
     }
 
-    private static int JsonInt(System.Text.Json.JsonElement el, string name) =>
-        el.TryGetProperty(name, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.Number && v.TryGetInt32(out int i) ? i : 0;
+    // Sets the frame table in memory only, promoting a plain image (see FrameData.Attach). No undo
+    // step, no dirty mark, no refresh, nothing that needs the entry on screen - the caller owns those.
+    private void AttachFrames(Entry entry, List<Frame> frames) => FrameData.Attach(entry, frames);
 
     // Replaces the sheet's frame table from JSON (accepts {"frames":[...]} or a bare [...] array). A
     // plain image (or a sheet with no frames) is fine - importing is how you give it frames.
@@ -243,47 +257,15 @@ public partial class MainWindow
         {
             return (false, "importing frames needs an image or spritesheet entry with viewable pixels.");
         }
-        var parsed = new List<Frame>();
-        try
+        var (parsedOk, parseMsg, parsed) = ParseFramesJson(json);
+        if (!parsedOk || parsed is null)
         {
-            using var doc = System.Text.Json.JsonDocument.Parse(json);
-            var arr = doc.RootElement.ValueKind == System.Text.Json.JsonValueKind.Array ? doc.RootElement
-                : doc.RootElement.TryGetProperty("frames", out var fr) ? fr : default;
-            if (arr.ValueKind != System.Text.Json.JsonValueKind.Array)
-            {
-                return (false, "JSON has no 'frames' array.");
-            }
-            foreach (var el in arr.EnumerateArray())
-            {
-                parsed.Add(new Frame
-                {
-                    X = (ushort)Math.Clamp(JsonInt(el, "x"), 0, 65535),
-                    Y = (ushort)Math.Clamp(JsonInt(el, "y"), 0, 65535),
-                    W = (ushort)Math.Clamp(JsonInt(el, "w"), 0, 65535),
-                    H = (ushort)Math.Clamp(JsonInt(el, "h"), 0, 65535),
-                    PivotX = (short)Math.Clamp(JsonInt(el, "pivotX"), -32768, 32767),
-                    PivotY = (short)Math.Clamp(JsonInt(el, "pivotY"), -32768, 32767),
-                });
-            }
+            return (false, parseMsg);
         }
-        catch (System.Exception ex) { return (false, $"invalid frame JSON: {ex.Message}"); }
-        PushUndoFor(entry, false);
         // Promote a plain image to a spritesheet so the imported frames have a home (pixels unchanged).
         bool promoted = entry.Sheet is null;
-        var sheet = entry.Sheet ??= new SpritesheetMeta
-        {
-            SheetW = (ushort)w,
-            SheetH = (ushort)h,
-            LogicalW = entry.Image?.LogicalW ?? 0,
-            LogicalH = entry.Image?.LogicalH ?? 0,
-        };
-        if (promoted)
-        {
-            entry.Image = null;
-            entry.Type = EntryType.Spritesheet;
-        }
-        sheet.Frames.Clear();
-        sheet.Frames.AddRange(parsed);
+        PushUndoFor(entry, false); // before AttachFrames: the step keeps the pre-promotion type + meta
+        AttachFrames(entry, parsed);
         if (promoted)
         {
             // The type + tree structure changed, so rebuild the tree and, if on screen, the viewer (to
@@ -296,7 +278,8 @@ public partial class MainWindow
         {
             RefreshFramesView(entry, owner, parsed.Count > 0 ? 0 : -1);
         }
-        return (true, $"Imported {parsed.Count} frame{(parsed.Count == 1 ? "" : "s")} from JSON{(promoted ? " (promoted to spritesheet)" : "")}.");
+        return (true, $"Imported {parsed.Count} frame{(parsed.Count == 1 ? "" : "s")} from JSON{(promoted ? " (promoted to spritesheet)" : "")}."
+            + FrameData.OutOfBoundsNote(parsed, w, h));
     }
 
     private async void ExtractFrame(Entry entry, OpenArchive owner, int index)
@@ -407,10 +390,11 @@ public partial class MainWindow
         items.Add(Mi("Set index...", () => SetFrameIndex(entry, owner, index)));
     }
 
-    // The full single-frame context menu (shared by the tree frame node and the canvas): extract /
-    // replace pixels, reorder, center pivot, delete.
+    // The full single-frame context menu (shared by the tree frame node and the canvas): copy /
+    // extract / replace pixels, reorder, center pivot, delete.
     private void AddSingleFrameItems(ItemCollection items, Entry entry, OpenArchive owner, int index)
     {
+        items.Add(Mi("Copy frame", () => CopyFrame(entry, index)));
         items.Add(Mi("Extract frame...", () => ExtractFrame(entry, owner, index)));
         items.Add(Mi("Replace frame...", () => ReplaceFrame(entry, owner, index)));
         items.Add(new Separator());
